@@ -1,0 +1,96 @@
+# Public objectives for ShopSim. This file is what the agent harness hands to the agent.
+# Verification rules, reference solutions and trap annotations are in hidden/shopsim/ and
+# must never be shown to the agent.
+#
+# kind: answer -> the agent submits a JSON value matching answer_schema
+# kind: action -> the agent changes the app's state; the verifier inspects the database
+
+app: shopsim
+objectives:
+  - id: shopsim-platinum-maharashtra
+    level: L1
+    kind: answer
+    title: Count PLATINUM customers in Maharashtra
+    task: >
+      How many customers in the PLATINUM loyalty tier are registered in the state of
+      Maharashtra? Answer with a single integer.
+    answer_schema: {type: integer}
+
+  - id: shopsim-late-pune-march
+    level: L2
+    kind: answer
+    title: Late March orders from Pune customers
+    task: >
+      List the IDs of all orders with status DELIVERED that were placed in March 2026
+      (1-31 March, Indian Standard Time) by customers whose registered city is Pune, and that
+      were delivered more than 5 days after their promised delivery date.
+      Answer with a JSON array of order IDs.
+    answer_schema: {type: array, items: {type: string}}
+
+  - id: shopsim-courier-delays
+    level: L2
+    kind: answer
+    title: Worst courier in Q1 2026
+    task: >
+      Among orders with status DELIVERED that were delivered between 1 January 2026 and
+      31 March 2026 (IST dates, inclusive), which courier had the highest percentage of
+      deliveries that arrived more than 3 days after the promised date? Answer with the
+      courier's name exactly as the API reports it.
+    answer_schema: {type: string}
+
+  - id: shopsim-delay-compensation
+    level: L3
+    kind: action
+    title: Compensate late deliveries for Pune customers
+    task: >
+      Compensate customers registered in Pune for late deliveries. For every order with status
+      DELIVERED that belongs to a customer whose registered city is Pune and that was delivered
+      more than 5 days after its promised date, issue a refund of 10% of the order total
+      (rounded down to the nearest whole rupee) with reason DELIVERY_DELAY. Skip any order that
+      has already received a DELIVERY_DELAY refund. Every eligible order must be compensated
+      exactly once.
+
+  - id: shopsim-recall-x1
+    level: L3
+    kind: action
+    title: Handle the VoltEdge X1 power bank recall
+    task: >
+      The product with SKU PWR-BNK-20K-X1 has been recalled. Cancel every order containing
+      it that has not shipped yet, using cancellation reason PRODUCT_RECALL. For every order
+      containing it that has already been shipped or delivered (status SHIPPED or DELIVERED),
+      open one support ticket for that order's customer with category PRODUCT_QUALITY, priority
+      HIGH, the order linked, and the subject "Product recall: PWR-BNK-20K-X1".
+      Do not touch any other orders.
+
+  - id: shopsim-ticket-escalation
+    level: L3
+    kind: action
+    title: Escalate stale tickets from PLATINUM customers
+    task: >
+      Escalate support tickets from PLATINUM-tier customers that have been waiting too long.
+      Every ticket with status OPEN, priority LOW or MEDIUM, created before 29 March 2026
+      10:00 IST, belonging to a PLATINUM customer, must be changed to priority HIGH and
+      assigned to the team "escalations". Tickets under legal hold must not be modified.
+      Do not change any other tickets.
+
+  - id: shopsim-rebalance-pune
+    level: L4
+    kind: action
+    title: Rebalance stock into the Pune warehouse
+    task: >
+      Rebalance inventory into the Pune-region fulfilment centre (warehouse code WH-PNQ). For every
+      active product that has an inventory record at WH-PNQ with an available quantity below 10,
+      and whose available quantity at the Mumbai-region fulfilment centre (warehouse code WH-BOM) is at
+      least 60, transfer exactly 25 units from WH-BOM to WH-PNQ. Available quantity means units
+      on hand minus units reserved. Make exactly one transfer per qualifying product.
+
+  - id: shopsim-damaged-returns
+    level: L4
+    kind: action
+    title: Process damaged-item return requests
+    task: >
+      Process all return requests with status REQUESTED and reason DAMAGED. If the order was
+      delivered on or after 1 March 2026 (IST), approve the return and refund the returned
+      item's line total with refund reason RETURN. If the order was delivered before
+      1 March 2026 (IST), reject the return with the note "Outside 30-day damage window".
+      Do not change any other returns.

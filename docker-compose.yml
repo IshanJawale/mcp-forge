@@ -1,0 +1,49 @@
+# AgentOS environment (PLAN §6, §13). Only the SimApp services exist so far; llm-builder,
+# llm-decider, api and sandbox services are added as those components are built.
+#
+# Networks:
+#   agentos_sim  internal (no internet). Agent sandboxes and MCP tools live here and can reach the
+#                public SimApp API only.
+#   ctrl         harness/dashboard/verifier control plane. The admin API binds only to the
+#                container's ctrl-network address (alias *-admin), so agentos_sim cannot reach it.
+
+x-simapp: &simapp
+  build:
+    context: .
+    dockerfile: docker/simapp.Dockerfile
+  image: agentos/simapp:dev
+  environment:
+    SIMAPP_ADMIN_TOKEN: ${SIMAPP_ADMIN_TOKEN:-admin-dev-token}
+  restart: unless-stopped
+
+services:
+  simapp-live:
+    <<: *simapp
+    command: ["serve", "--host", "0.0.0.0", "--admin-host", "simapp-live-admin",
+              "--role", "live", "--seed", "${SIMAPP_SEED:-42}", "--version", "${SIMAPP_VERSION:-v1}"]
+    networks:
+      agentos_sim: {}
+      ctrl:
+        aliases: [simapp-live-admin]
+    ports:   # host ports overridable if something local already uses them
+      - "127.0.0.1:${SIMAPP_LIVE_PORT:-8000}:8000"         # public API (dev convenience)
+      - "127.0.0.1:${SIMAPP_LIVE_ADMIN_PORT:-9000}:9000"   # admin API (host only)
+
+  simapp-staging:
+    <<: *simapp
+    command: ["serve", "--host", "0.0.0.0", "--admin-host", "simapp-staging-admin",
+              "--role", "staging", "--seed", "${SIMAPP_SEED:-42}", "--version", "${SIMAPP_VERSION:-v1}"]
+    networks:
+      agentos_sim: {}
+      ctrl:
+        aliases: [simapp-staging-admin]
+    ports:
+      - "127.0.0.1:${SIMAPP_STAGING_PORT:-8001}:8000"
+      - "127.0.0.1:${SIMAPP_STAGING_ADMIN_PORT:-9001}:9000"
+
+networks:
+  agentos_sim:
+    name: agentos_sim
+    internal: true
+  ctrl:
+    name: agentos_ctrl

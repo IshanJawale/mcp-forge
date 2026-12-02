@@ -1,0 +1,12 @@
+.venv
+.git
+**/__pycache__
+.pytest_cache
+.ruff_cache
+hidden
+tests
+experiments
+dashboard
+*.md
+!README.md
+.env

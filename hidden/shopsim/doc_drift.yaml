@@ -1,0 +1,35 @@
+# Intentional documentation drift in simapp/docs/shopsim (HIDDEN — never index into RAG).
+# Each entry: where the docs are wrong, what the API actually does, and where in the docs the
+# truth can be recovered (so the trap is fair: solvable from docs + API feedback alone).
+app: shopsim
+drift:
+  - id: DRIFT-ORDER-DELAY-FIELD
+    trap: TRAP-DOC-DRIFT
+    page: orders.md
+    documented: "order field `delay_days`"
+    actual: "order field `delivery_delay_days` (v1); `delivery.delay_days` (v2)"
+    recover_from: ["changelog.md v1.4", "faq.md", "observed API response"]
+  - id: DRIFT-ORDER-DELAY-FILTER
+    trap: TRAP-DOC-DRIFT
+    page: orders.md
+    documented: "filter `min_delay_days`"
+    actual: "filter `min_delivery_delay_days`; the old name -> 400 unknown_parameter with allowed list in hint"
+    recover_from: ["changelog.md v1.4", "migration-v2.md", "error hint"]
+  - id: DRIFT-QUICKSTART-ENUM-CASE
+    trap: TRAP-ENUM-CASE
+    page: getting-started.md
+    documented: "`status=delivered` (lower case) in the example request"
+    actual: "enum filters are case-sensitive; lower case silently returns an empty list"
+    recover_from: ["conventions.md#enumerations", "faq.md"]
+  - id: DRIFT-TICKET-BATCH-MAX
+    trap: TRAP-DOC-DRIFT
+    page: tickets.md
+    documented: "batch-update accepts up to 50 updates"
+    actual: "max 25; larger -> 422 batch_too_large with details.max"
+    recover_from: ["changelog.md v1.3", "error details"]
+  - id: DRIFT-V2-DESTINATION
+    trap: TRAP-VERSION-DRIFT
+    page: "changelog.md v2.0, migration-v2.md"
+    documented: "(omitted) refund destination values unchanged"
+    actual: "v2 refund destination values are SOURCE|WALLET (ORIGINAL -> 422 invalid_enum_value listing allowed values)"
+    recover_from: ["error hint only"]

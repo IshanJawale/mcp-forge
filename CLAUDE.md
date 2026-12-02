@@ -1,0 +1,80 @@
+# CLAUDE.md
+
+AgentOS (AIP-2 project) studies whether **small local models (~0.8B) can learn an unseen application from its docs and build their own MCP tools**. A fake app (SimApp) runs in Docker with an API, docs (the RAG base) and realistic traps. Our from-scratch harness drives the model through research → spec → build → test → repair → execute. The model can start parallel subagents, and a local Decision LLM controls the workflow. A hidden verifier checks the app's database. We compare ~0.8B vs 7–9B, with and without the harness.
+
+- **[PLAN.md](PLAN.md)** is the source of truth for architecture, schemas, experiments and roadmap. Read the relevant section first, and update it in the same change when the design moves.
+- **[AGENT.md](AGENT.md)** covers the action schema, lead agent, subagent archetypes, controller and naive baseline. Read it before touching agent behaviour or prompts.
+
+## Priorities
+1. End-to-end on ShopSim first (PLAN §22 MVP), then AppForge, the grid and polish.
+2. The harness and the Tool Builder are the core contributions. The dashboard serves the demo; don't over-polish it early.
+3. Reproducibility matters as much as the features: anything that affects a run must be in the config or the seed.
+
+## Status
+- **Built:** `simapp/` (ShopSim app, admin API, CLI, verifier utils, 31-page docs, 8 objectives), `hidden/shopsim/` (verifiers, reference client + solutions, doc drift list), `tests/simapp/`, `docker/simapp.Dockerfile`, `docker-compose.yml` (SimApp services only).
+- **Planned:** everything under `agentos/`, `appforge/`, `templates/`, `config/`, `experiments/`, `dashboard/`.
+- See `simapp/README.md` before changing ShopSim. Never "fix" the intentional doc drift.
+
+## Stack
+Python 3.11+, `uv`, Pydantic v2, official MCP Python SDK (FastMCP, stdio), our own asyncio harness (no LangGraph/LangChain), llama.cpp `llama-server` (GGUF, JSON-schema grammars, parallel slots) and vLLM on the HPC, FastAPI + SQLite (SimApp, API), rank-bm25 + sentence-transformers, Docker Compose, Next.js dashboard, pytest, ruff, bandit.
+
+## Repo map (planned)
+```
+simapp/        ShopSim app (api/, seed, admin, cli), verifier utils, objectives/, docs/shopsim/ (RAG corpus)
+appforge/      seed → AppSpec + docs + objectives + reference solutions
+hidden/        reference solutions/tests — NEVER mount into harness or sandbox, NEVER index
+agentos/       harness/ subagents/ controller/ rag/ builder/ sandbox/ registry/ mcp_client/ llm/ events/ naive/ api/ cli.py
+templates/     MCP tool template (server.py.j2)
+docker/        Dockerfiles; docker-compose.yml at root
+config/        models.yaml, harness.yaml, experiments/
+experiments/   grid runner, aggregation, notebooks
+dashboard/     Next.js app
+tests/         tests for all of the above
+```
+
+## Commands
+Working now:
+```bash
+uv sync
+uv run pytest                                  # all tests (no Docker/LLM needed), ~1 min
+uv run ruff check .
+uv run simapp serve                            # ShopSim: API :8000, admin :9000 (X-Admin-Token)
+uv run simapp snapshot --out data/seed42.json
+docker compose up -d simapp-live simapp-staging
+```
+Planned:
+```bash
+uv run pytest -m "docker or llm"               # integration tests
+docker compose up -d                           # + llm-builder, llm-decider, api
+make reset                                     # fresh app state + empty registry/corrections
+uv run agentos run --app shopsim@v1 --seed 42 --objective shopsim-refund-delayed --config FSD-S
+uv run agentos generate --seed 1337 --level L3 # AppForge
+uv run agentos replay <session_id>
+uv run python -m experiments.run --grid headline --split dev
+cd dashboard && npm install && npm run dev
+```
+
+## Environment
+- Windows dev machine: Docker Desktop with WSL2. GPU passthrough is needed only for local 7–9B runs.
+- The 7–9B grid runs on the Plaksha HPC through Slurm jobs, never on the login node.
+- Model checkpoints, quantisation, checksums and sampling params live only in `config/models.yaml`.
+- `.env` is gitignored. The SimApp API key is a fake task credential. No real API keys are used anywhere in the project.
+
+## Hard rules
+- **Local models only, zero API spend.** Never add paid or frontier LLM APIs, their SDKs, or API-key configs. `LLMClient` talks only to local/HPC OpenAI-compatible servers (llama.cpp, vLLM) listed in `config/models.yaml`. Builder = Qwen (~0.8B / 7–9B); decision LLM = Llama 3.2 1B (alt 3B). Cost is controlled through step/token/GPU-hour budgets.
+- **Generated code never runs on the host.** Only in sandbox containers on the internal `agentos_sim` network (no internet).
+- The agent must never access the SimApp DB, admin port, verifier or `hidden/`. Keep it that way in compose files, mounts and RAG indexing.
+- `api_probe` stays GET-only. Writes to the live app happen only through registered tools; tests run only against staging.
+- Don't weaken integrity mechanisms to make runs pass: tests and spec are frozen during repair, doc corrections need evidence, and the verifier is deterministic and LLM-free.
+- Every LLM call, action, decision and tool event goes through the event bus (PLAN §16), never `print`. Replay depends on it.
+- All model-facing structures are Pydantic models; their JSON Schemas drive the grammars. If you change a schema, check that the grammar still compiles and that the 0.8B model still produces valid output.
+- Determinism: SimApp limits count requests, not seconds; fixed seeds everywhere; no wall-clock or randomness without a seed.
+- AppForge test seeds are not used during development.
+- Consistent terms: phases (`RESEARCH … SUBMIT`), configs (`N-S … FSD-L`), trap IDs (`TRAP-*`), archetypes (`researcher/builder/test_writer/debugger`), decisions (`D1–D5`).
+
+## Conventions
+- Type hints everywhere; async for I/O; small pure functions in the harness so it can be unit-tested with fake LLM responses.
+- Tests first for: action parsing/guards, context budgeting, verifier, traps, tests-as-data runner, sandbox static checks, subagent scope rules.
+- LLM-dependent tests use recorded responses (replay log); live-model tests are marked `@pytest.mark.llm`.
+- Prompts live in `agentos/**/prompts/*.md`, follow the AGENT.md skeletons, and stay short (small-model budget).
+- Keep changes small, and reference the PLAN.md section they implement.
