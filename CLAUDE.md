@@ -8,8 +8,9 @@ AgentOS (AIP-2 project) studies whether **small local models (~0.8B) can learn a
 
 ## Priorities
 1. End-to-end on ShopSim first (PLAN §22 MVP), then AppForge, the grid and polish.
-2. The harness and the Tool Builder are the core contributions. The dashboard serves the demo; don't over-polish it early.
-3. Reproducibility matters as much as the features: anything that affects a run must be in the config or the seed.
+2. The harness and the Tool Builder are the core contributions. The frontend serves the demo; don't over-polish it early.
+3. **End goal (PLAN §17):** a frontend with **Launch App** (test app in its own isolated Docker environment), **Launch Agent** (harness in a separate isolated Docker environment that reaches only the app's public API), **Run objective**, a live run view, the verifier verdict, and a results page. Demo and experiments use the same Env Manager.
+4. Reproducibility matters as much as the features: anything that affects a run must be in the config or the seed.
 
 ## Status
 - **Built:** `simapp/` (ShopSim app, admin API, CLI, verifier utils, 32-page docs, 8 objectives), `hidden/shopsim/` (verifiers, reference client + solutions, doc drift list), `tests/simapp/`, `docker/simapp.Dockerfile`, `docker-compose.yml` (SimApp services only).
@@ -17,7 +18,7 @@ AgentOS (AIP-2 project) studies whether **small local models (~0.8B) can learn a
 - See `simapp/README.md` before changing ShopSim. Never "fix" the intentional doc drift.
 
 ## Stack
-Python 3.11+, `uv`, Pydantic v2, official MCP Python SDK (FastMCP, stdio), our own asyncio harness (no LangGraph/LangChain), llama.cpp `llama-server` (GGUF, JSON-schema grammars, parallel slots) and vLLM on the HPC, FastAPI + SQLite (SimApp, API), rank-bm25 + sentence-transformers, Docker Compose, Next.js dashboard, pytest, ruff, bandit.
+Python 3.11+, `uv`, Pydantic v2, official MCP Python SDK (FastMCP over streamable HTTP inside the sandbox network), our own asyncio harness (no LangGraph/LangChain), llama.cpp `llama-server` (GGUF, JSON-schema grammars, parallel slots, CUDA 12.8+ build), FastAPI + SQLite (SimApp, API), rank-bm25 + sentence-transformers, Docker Compose, Next.js dashboard, pytest, ruff, bandit.
 
 ## Repo map (planned)
 ```
@@ -29,7 +30,7 @@ templates/     MCP tool template (server.py.j2)
 docker/        Dockerfiles; docker-compose.yml at root
 config/        models.yaml, harness.yaml, experiments/
 experiments/   grid runner, aggregation, notebooks
-dashboard/     Next.js app
+dashboard/     Next.js frontend: launch app/agent, live run, verdict, results, replay (PLAN §17)
 tests/         tests for all of the above
 ```
 
@@ -56,14 +57,16 @@ cd dashboard && npm install && npm run dev
 ```
 
 ## Environment
-- Windows dev machine: Docker Desktop with WSL2. GPU passthrough is needed only for local 7–9B runs.
-- The 7–9B grid runs on the Plaksha HPC through Slurm jobs, never on the login node.
+- One Windows laptop runs everything, demo and full grid (PLAN §15.1): Core Ultra 7 255HX, 32 GB RAM, RTX 5060 Laptop 8 GB (Blackwell: llama.cpp needs CUDA ≥12.8). Docker Desktop + WSL2 with GPU support.
+- C: is nearly full. Keep the Docker Desktop disk image, `UV_CACHE_DIR`, `HF_HOME` and GGUF files on D:.
+- The Plaksha HPC has no container runtime. It is only an optional fallback for serving the large model (Slurm jobs, never the login node).
 - Model checkpoints, quantisation, checksums and sampling params live only in `config/models.yaml`.
 - `.env` is gitignored. The SimApp API key is a fake task credential. No real API keys are used anywhere in the project.
 
 ## Hard rules
-- **Local models only, zero API spend.** Never add paid or frontier LLM APIs, their SDKs, or API-key configs. `LLMClient` talks only to local/HPC OpenAI-compatible servers (llama.cpp, vLLM) listed in `config/models.yaml`. Builder = Qwen (~0.8B / 7–9B); decision LLM = Llama 3.2 1B (alt 3B). Cost is controlled through step/token/GPU-hour budgets.
-- **Generated code never runs on the host.** Only in sandbox containers on the internal `agentos_sim` network (no internet).
+- **Local models only, zero API spend.** Never add paid or frontier LLM APIs, their SDKs, or API-key configs. `LLMClient` talks only to local OpenAI-compatible servers (llama.cpp; the optional HPC fallback) listed in `config/models.yaml`. Builder = Qwen (~0.8B / 7–9B); decision LLM = Llama 3.2 1B (alt 3B). Cost is controlled through step/token/GPU-hour budgets.
+- **Generated code never runs on the host.** Only in sandbox containers on the session's internal sim network (no internet), started by the Sandbox Broker. The harness never gets Docker access.
+- **Every trial starts from scratch:** fresh app, harness and sandbox containers, with the clean start verified (PLAN §14.1). Carry-over happens only when the experiment config names it.
 - The agent must never access the SimApp DB, admin port, verifier or `hidden/`. Keep it that way in compose files, mounts and RAG indexing.
 - `api_probe` stays GET-only. Writes to the live app happen only through registered tools; tests run only against staging.
 - Don't weaken integrity mechanisms to make runs pass: tests and spec are frozen during repair, doc corrections need evidence, and the verifier is deterministic and LLM-free.

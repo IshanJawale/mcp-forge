@@ -11,10 +11,10 @@ week 1:
 | | **Ishan: Tool Factory and environment** | **Soham: Agent brain and the demo surface** |
 |---|---|---|
 | Core contribution | Tool Builder (PLAN §13) | Harness (PLAN §9) |
-| Also owns | Docs RAG + corrections memory, sandbox, MCP client, registry, AppForge, experiment runner | LLM serving, controller (Decision LLM), subagents, naive baseline, events/API/replay, dashboard |
+| Also owns | Docs RAG + corrections memory, sandbox, MCP client, registry, **Env Manager (isolated app + agent Docker environments)**, AppForge, experiment runner | LLM serving, controller (Decision LLM), subagents, naive baseline, events, **Control API + frontend** (launch, live run, results, replay) |
 | Why this way | Ishan built SimApp. Everything here touches the app, the network or Docker | Everything here touches the model, the action loop or the event stream |
 
-Estimated load for the remaining work: **~11.5 person-weeks each** (tables below). SimApp/ShopSim is
+Estimated load for the remaining work: **~12 person-weeks each** (tables below). SimApp/ShopSim is
 already done and isn't counted.
 
 ---
@@ -34,6 +34,7 @@ implementation of each, then build against the fakes until we integrate.
 | `DocsIndex.search(query, k) -> list[Chunk]`, `read(chunk_id)`, `propose_correction(...)` | `agentos/rag/` | Ishan | `FakeDocs` (real heading chunker + keyword ranking) ✅ |
 | `Workbench`: `write_spec`, `write_slot`, `write_tests`, `run_tests -> TestReport`, `register`, `call_tool` | `agentos/builder/` | Ishan | `FakeWorkbench` (scripted reports, same rules as the real one via `ToolLedger`) ✅ |
 | `SimEnv`: `reset`, `snapshot`, `set_version`, `probe_get`, `verify` | `agentos/env/` | Ishan | thin wrapper over the admin API (already exists) |
+| *By week 5:* `EnvManager`: `launch_app`, `launch_agent`, `status`, `logs`, `set_version`, `teardown` | `agentos/env/manager.py` | Ishan | `FakeEnvManager` (instant "ready", canned logs), so the Control API and launch screen can be built first |
 
 **Rules for shared files:**
 - `agentos/schemas/` is co-owned. Either of us can change and merge it, but the PR must say what changed and
@@ -56,15 +57,16 @@ implementation of each, then build against the fakes until we integrate.
 | I3 | Corrections memory: evidence check, priority retrieval, per-version store | §12.2 | 0.5 | unit tests with recorded probe events |
 | I4 | Template `server.py.j2` + slot rendering + per-slot re-check | §13.3 | 0.75 | render the known-good tools |
 | I5 | Static checks: ruff, AST import allowlist, banned calls, bandit | §13.5 | 0.5 | good and bad code fixtures |
-| I6 | Sandbox runner (Docker SDK, security profile, timeouts) + MCP stdio client | §14.1 | 1.5 | run a hand-written FastMCP tool against staging |
+| I6 | Sandbox Broker (control plane: fixed profile, bundle volumes, staging reset, timeouts) + MCP client over streamable HTTP | §14.2 | 1.5 | a hand-written FastMCP tool runs against staging through the broker; the harness has no Docker access |
 | I7 | Tests-as-data runner + built-in harness tests (schema, fuzz, idempotency) + failure normalisation | §13.4 | 1.25 | the hidden reference tools must pass, and broken variants must fail |
 | I8 | Registry (SQLite): versions, provenance, lifecycle, diffs | §13.7 | 0.5 | unit tests |
 | I9 | Repair mechanics: frozen tests/spec, slot patching, version bumps, attempt history | §13.6 | 0.5 | scripted repair sequences |
 | I10 | Prompts for the `builder`, `test_writer` and `debugger` archetypes | AGENT.md §4 | 0.5 | recorded 0.8B and 7–9B outputs |
 | I11 | Reference tool set for "tool validity" (hidden) | §18.3 | 0.5 | they pass the verifier |
 | I12 | AppForge: name/convention/trap sampling, data gen, docs render, objectives, solvability check, dev/test seeds | §8 | 3.0 | solvability check on 30+ seeds |
-| I13 | Experiment runner: grid configs, resets, budgets, Slurm jobs on the HPC, aggregation | §18 | 1.5 | dry run with `FakeLLM` |
-| | **Total** | | **≈ 11.5** | |
+| I13 | Experiment runner: grid configs, budgets, laptop scheduling (0.8B in parallel, 7–9B sequential), resumable overnight batches, aggregation. Reuses the Env Manager headless | §18 | 1.0 | dry run with `FakeLLM` |
+| I14 | **Env Manager**: per-session networks (`sim/agent/ctrl_<sid>`), app + harness containers, a fresh environment per trial (clean-start fingerprint, leak check, opt-in carry-over), harness image without `hidden/`, session lifecycle, isolation integration tests | §14.1, §17.2 | 1.0 | Docker integration tests (§14.4): harness can't reach admin, DB or internet; sessions can't see each other |
+| | **Total** | | **≈ 12** | |
 
 Stretch (whoever is ahead): ClinicSim via AppForge, the self-healing and reuse task sets.
 
@@ -73,7 +75,7 @@ Stretch (whoever is ahead): ClinicSim via AppForge, the self-healing and reuse t
 | # | Work | PLAN § | Est. (wk) | How it's tested without Ishan's parts |
 |---|---|---|---|---|
 | S1 | Event bus + JSONL sink + event schemas | §16.1–16.2 | 0.5 | unit tests |
-| S2 | LLM serving (llama.cpp in compose, HPC vLLM recipe) + `LLMClient` (grammar, accounting, response log, local-only URL guard) | §15 | 1.0 | live `@pytest.mark.llm` test + recorded replies |
+| S2 | LLM serving (llama.cpp CUDA 12.8+ image for the RTX 5060; small/large VRAM profiles in compose) + `LLMClient` (grammar, accounting, response log, local-only URL guard) | §15 | 1.0 | live `@pytest.mark.llm` test + recorded replies |
 | S3 | Action union + per-phase schemas + grammar compile check for the 0.8B model | §9.2, AGENT.md §2 | 0.5 | grammar compiles; 0.8B output parses |
 | S4 | Agent loop, phase state machine, dispatch | §9.1, §9.3 | 1.0 | `FakeLLM` + `FakeWorkbench` + `FakeDocs` |
 | S5 | Context manager (slot budgets) + observation normalisation | §9.4 | 1.0 | budget tests, golden contexts |
@@ -82,9 +84,9 @@ Stretch (whoever is ahead): ClinicSim via AppForge, the self-healing and reuse t
 | S8 | Subagent manager: parallel asyncio, scopes, depth/concurrency limits, typed results, timeouts | §10 | 1.5 | fakes; scope-rule tests |
 | S9 | Controller: rule baseline + Decision LLM (D1–D5), decision logging | §11 | 1.5 | recorded decision points |
 | S10 | Naive ReAct baseline harness | §9.6 | 0.5 | same fakes |
-| S11 | API (FastAPI + SSE) + record/replay | §16.3 | 1.0 | replay a recorded event log |
-| S12 | Dashboard (Next.js): Agent Tree, Tool Studio, App State, Docs panel, Timeline, operator controls. Streamlit fallback | §17 | 2.5 | runs on a replayed log, no live model needed |
-| | **Total** | | **≈ 11.5** | |
+| S11 | Control API (FastAPI): environments/sessions/results endpoints over the Env Manager, harness ↔ API link, SSE, record/replay | §17.4 | 1.0 | `FakeEnvManager` + a recorded event log |
+| S12 | Frontend (Next.js): Launch screen (Launch App / Launch Agent / Run objective + status lights + logs), live run view (Agent Tree, Tool Studio, App State, Docs, Timeline, operator bar), result page, results page (§18 charts), history + replay. Streamlit fallback | §17.3 | 3.0 | runs on `FakeEnvManager` + replayed logs, no live model needed |
+| | **Total** | | **≈ 12** | |
 
 ---
 
@@ -97,7 +99,7 @@ Stretch (whoever is ahead): ClinicSim via AppForge, the self-healing and reuse t
 | Week 6 | **M2 Tool built** | harness + Workbench + sandbox: 7–9B solves `shopsim-delay-compensation` (L3) with ≥1 repair; 0.8B solves L1–L2 |
 | Week 8 | **M3 Full system** | FSD-S end to end with subagents + Decision LLM; the dashboard shows a replay |
 | Week 9 | **M4 Generated apps** | AppForge seeds run through the full system; v2 self-heal on ShopSim |
-| Week 10 | **M5 Demo rehearsal 1** | demo script (PLAN §19) runs live from the dashboard |
+| Week 10 | **M5 Demo rehearsal 1** | from the frontend only: Launch App → Launch Agent → Run objective → live run → verdict → results page; then v2 switch (PLAN §17, §19) |
 
 At each milestone, swap the fakes for the real parts. Whoever's part breaks integration fixes it first.
 
@@ -105,7 +107,7 @@ At each milestone, swap the fakes for the real parts. Whoever's part breaks inte
 
 | Work | Ishan | Soham |
 |---|---|---|
-| Grid runs (HPC 7–9B, laptop 0.8B) | runs the runner, watches jobs | fixes harness issues found in runs |
+| Grid runs (all on the laptop; 7–9B overnight) | runs the runner, watches jobs | fixes harness issues found in runs |
 | **Decision labelling** (PLAN §11.3 needs two independent labellers) | labels ~200 decision points blind | labels the same ~200 blind |
 | Analysis | success/trap/tool-validity tables, AppForge results | controller accuracy, subagent speedup, ablation table |
 | Report | Methods: SimApp, AppForge, Tool Builder, RAG | Methods: harness, subagents, controller. Plus the demo section |

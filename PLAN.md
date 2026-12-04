@@ -28,7 +28,7 @@ When the design changes, update this file in the same change.
 14. [Sandbox and reproducibility](#14-sandbox-and-reproducibility)
 15. [Model serving](#15-model-serving)
 16. [Events, API and replay](#16-events-api-and-replay)
-17. [Dashboard](#17-dashboard)
+17. [Frontend and control plane](#17-frontend-and-control-plane-results--live-demo)
 18. [Experiments](#18-experiments)
 19. [Demo plan](#19-demo-plan)
 20. [Technology stack](#20-technology-stack)
@@ -55,7 +55,7 @@ A hidden **verifier** then inspects the app's database to decide whether the obj
 - **Scaffolding vs scale.** A ~0.8B model inside a carefully engineered harness is compared with a 7–8B model, with and without the harness. We measure how much of the gap the harness closes.
 - **Self-directed subagents.** The model itself decides whether to start subagents that work in parallel (research doc sections, build independent tools, write tests). Each subagent has a small, focused context, which suits small models.
 - **A separate local decision LLM** (a small Llama model, from a different family than the builder) controls the workflow (phase changes, whether to start subagents, repair vs rebuild, when to stop). It is scored against a rule-based controller.
-- **Fully local, zero API cost.** Every model is an open-weight checkpoint served on our own hardware (laptop or Plaksha HPC). No paid or frontier APIs.
+- **Fully local, zero API cost.** Every model is an open-weight checkpoint served on our own hardware: one laptop runs everything (§15.1). No paid or frontier APIs.
 - **Self-healing tools.** If the app changes to "API v2" mid-session, the tool breaks and the agent repairs it.
 - **Apps nobody has seen before.** AppForge generates a new app from a seed, so the model cannot have memorised its API. A judge can pick the seed live during the demo.
 
@@ -135,9 +135,9 @@ The verifier is **hidden from the agent** by default. The agent must check its o
  │  │ controller   │                   │ API (FastAPI) │◄────► │ DASHBOARD (Next.js)     │  │
  │  │ context mgr  │                   └───────────────┘       └─────────────────────────┘  │
  │  │ RAG index    │                                                                        │
- │  │ tool builder │── docker SDK ──► launches sandbox containers                          │
+ │  │ tool builder │── Sandbox Broker ──► starts sandbox containers                        │
  │  │ registry     │                                                                        │
- │  │ MCP client   │── stdio (docker run -i) ──┐                                           │
+ │  │ MCP client   │── MCP over HTTP ──────────┐                                           │
  │  │ event bus    │── api_probe (GET only) ─┐ │                                           │
  │  └──────────────┘                         │ │                                           │
  │  sim network (internal, no internet)      ▼ ▼                                           │
@@ -165,9 +165,14 @@ The verifier is **hidden from the agent** by default. The agent must check its o
 | **Docs RAG + corrections memory** | Hybrid retrieval over the app's docs, plus doc corrections the agent has verified (§12) |
 | **Tool Builder** | Spec → template → tests → sandbox → validation → register → repair (§13) |
 | **Tool registry** | Generated tools, versions, provenance, stats (SQLite) |
-| **MCP client** | Official MCP SDK client; calls generated tools over stdio inside sandbox containers |
+| **MCP client** | Official MCP SDK client; calls generated tools over streamable HTTP inside the sandbox network |
+| **Sandbox Broker** | Control-plane service that starts tool sandboxes with a fixed profile and resets staging; the harness has no Docker access (§14.2) |
 | **Event bus** | Append-only typed events (JSONL) → dashboard, metrics, replay (§16) |
-| **Experiment runner** | Runs the grid in §18, resets the environment, aggregates metrics |
+| **Experiment runner** | Runs the grid in §18 with a fresh environment per trial (§14.1), aggregates metrics |
+| **Env Manager** | Starts/stops each session's isolated app environment and agent environment through Docker (§17.2); shared by the frontend and the experiment runner |
+| **Control API + frontend** | Launch App → Launch Agent → Run objective → live view → verifier verdict → results and replay (§17) |
+
+The diagram above is the logical view. At runtime each session gets its own isolated networks and containers (§17.2): the app environment and the agent environment are separate, and the agent environment can reach only the app's public API.
 
 ---
 
@@ -252,7 +257,7 @@ Every objective has a reference solution that uses only the public API. A test (
 - The verifier is deterministic and never calls an LLM.
 
 ### 6.6 Staging vs live
-Tool tests run against **simapp-staging**: the same spec and seed, reset before each test run. Writes made during testing never touch the live app that the verifier checks. The agent sees staging and live as two base URLs.
+Tool tests run against **simapp-staging**: the same spec and seed, reset before each test run (by the Sandbox Broker, since the harness has no admin access). Writes made during testing never touch the live app that the verifier checks. The agent sees staging and live as two base URLs.
 
 ### 6.7 Versions and the v2 switch
 `VersionDelta` defines breaking changes: field renames, a new auth scheme, a newly required parameter, or a changed pagination style. The operator (dashboard button or experiment runner) switches the live app's version through the admin port (`POST /admin/version`). The docs get a `CHANGELOG.md` entry for v2, written realistically, i.e. not perfectly complete.
@@ -379,7 +384,7 @@ The lead agent (or the controller, §11) can issue `spawn_subagents` with 1–3 
 - its **own small context**, which is the main benefit for small models,
 - its own budget (steps/tokens), charged to the parent's ledger.
 
-Subagents run **in parallel** (asyncio). The model server handles concurrent requests through llama.cpp parallel slots (`-np`) or vLLM batching.
+Subagents run **in parallel** (asyncio). The model server handles concurrent requests through llama.cpp parallel slots (`-np`).
 
 ### 10.2 Rules (enforced by the harness, not left to the model)
 - Max 3 concurrent subagents; depth 1 (subagents can't start subagents).
@@ -516,25 +521,54 @@ Each patch bumps the patch version (0.1.0 → 0.1.1). Each v2-driven fix bumps t
 
 ## 14. Sandbox and reproducibility
 
-### 14.1 Sandbox profile (generated tools and their tests)
+### 14.1 From scratch, every trial
+Every trial starts from images pinned by digest, plus its config and seed. Everything writable is thrown away at teardown, and the clean start is **verified, not assumed**.
+
+| Layer | Per trial | Writable state | Clean start verified by |
+|---|---|---|---|
+| App environment | new `simapp-live` + `simapp-staging` containers on new `sim_/ctrl_<sid>` networks; ShopSim starts in ≈1 s (0.8 s to build the seeded DB, 0.2 s for the app) | in-memory DB only | snapshot hash equals the expected hash for (app, seed, version), and all `/admin/stats` counters are 0, **before** the agent launches |
+| Agent environment | new harness container; read-only image with code, prompts and the prebuilt docs index; no `hidden/` | `/work` on tmpfs: registry, corrections, generated code | the harness emits `env.agent_ready` with an empty registry and empty corrections |
+| Tool sandboxes | one container per test run or tool call, started by the Sandbox Broker (§14.2) | `/tmp` on tmpfs | removed after use; leak check at teardown |
+| Model servers | shared and long-lived | none: stateless across requests (the prompt cache only affects speed) | server build, model checksum and slot settings recorded per run |
+
+- **Carry-over is opt-in.** The self-healing (§6.7) and reuse experiments name it in their config, for example `carry_over: [registry]`, and the previous trial's registry is mounted read-only. Nothing else ever carries over.
+- **Teardown:** the Env Manager copies `events.jsonl` and registry provenance to `results/<run_id>/`, then removes every container, network and volume labelled with the session. If anything labelled remains, the trial is marked invalid.
+- The admin `reset` is for development, and for resetting **staging** between test runs inside a trial (through the broker). Experiments never reuse app containers across trials.
+
+### 14.2 Sandbox Broker (generated tools)
+The harness **never gets Docker access**. A Docker socket inside the agent container is root on the host, and socket proxies can only filter API categories, not images or flags. Instead, the **Sandbox Broker** (part of the Env Manager, in the control plane, §17.2) offers a narrow API on `agent_<sid>`:
+- `start_tool(session, tool, version, bundle)`: the bundle is data, not a path. The broker re-runs the static checks, writes the bundle to a session-owned volume, starts the container below, and returns the tool's MCP URL on `sim_<sid>`.
+- `stop_tool(handle)`.
+- `reset_staging(session)`: the harness has no admin access, so staging resets between test runs go through the broker.
+
+The profile is fixed by the broker. The agent can't change it.
 ```
-docker run --rm -i --network agentos_sim \           # internal network: can reach simapp only
+docker run --rm --network sim_<sid> \               # internal network: the app's public API only
   --read-only --tmpfs /tmp:size=32m \
   --memory 256m --cpus 0.5 --pids-limit 64 \
   --cap-drop ALL --security-opt no-new-privileges --user 10001:10001 \
   -e APP_BASE_URL=http://simapp-staging:8000 -e APP_API_KEY=<fake key> \
-  -v <tool_pkg>:/tool:ro  agentos-sandbox:py311  python /tool/server.py
+  -v tool_<sid>_<tool>_<version>:/tool:ro \
+  agentos-sandbox:py311@sha256:<digest>  python /tool/server.py   # FastMCP, streamable HTTP on :8080
 ```
-- `agentos_sim` is declared `internal: true`, so the sandbox has no internet. Only the simapp containers are reachable.
+- **MCP transport:** streamable HTTP inside `sim_<sid>`. The tool listens only on the internal network, and there is no stdio relay through the broker.
 - Per-call timeout 20 s; per test-suite timeout 120 s.
-- Generated code **never** runs on the host.
+- Generated code never runs on the host or inside the harness container.
+- **Optional on a Linux host:** `--runtime=runsc` (gVisor) for the tool sandbox. Docker Desktop doesn't offer it, and the profile above is enough for this threat model, which is a small model's mistakes, not an adversary.
 
-### 14.2 Reproducibility
-Every session is defined by: `(app_spec, app_version, seed, objective_id, model checkpoint + quantisation + checksum, sampling params, harness config hash, docker image digests)`.
+### 14.3 Reproducibility
+Every session is defined by: `(app_spec, app_version, seed, objective_id, model checkpoint + quantisation + checksum, sampling params, llama.cpp build + slot settings, harness config hash, carry_over, docker image digests)`.
 - The simapp clock is frozen. Expiry and rate limits count requests.
-- Models: temperature 0 (or a fixed seed with temperature ≤0.3), a fixed `seed`, and a single llama.cpp slot in "deterministic mode". **Parallel subagents can introduce small nondeterminism** from batching, so experiments record it and use multiple trials.
+- Models: temperature 0 (or a fixed seed with temperature ≤0.3), a fixed `seed`, and a single llama.cpp slot in "deterministic mode". **Parallel subagents can introduce small nondeterminism** from batching, so experiments fix `-np` per config, record it, and use multiple trials.
 - **Record and replay:** every LLM response is logged. A run can be replayed exactly from the event log, which is how the demo is protected (§19).
-- `make reset` restores all app containers and clears the registry and corrections for a fresh trial.
+- `make reset` is the development shortcut (restart app containers, clear the registry and corrections). Experiments get a fresh environment per trial instead (§14.1).
+
+### 14.4 Isolation and from-scratch tests
+These are Docker integration tests (`-m docker`). They gate every Env Manager change:
+- **clean start:** snapshot hash and zero counters before the agent launches;
+- **isolation:** the harness can't reach the admin API, the verifier, the internet or Docker; tool sandboxes reach only the app's public API; sessions can't see each other;
+- **leak check:** nothing labelled with the session survives teardown;
+- **determinism:** two trials with the same seed and a `FakeLLM` produce identical event logs (timestamps excluded).
 
 ---
 
@@ -542,18 +576,31 @@ Every session is defined by: `(app_spec, app_version, seed, objective_id, model 
 
 | Role | Default | Serving | Notes |
 |---|---|---|---|
-| Builder / lead / subagents (small) | Qwen3.5 ~0.8B instruct, GGUF Q8_0 (and Q4_K_M for the optional quantisation study) | llama.cpp `llama-server` (OpenAI-compatible, `json_schema` grammar, `-np 4` parallel slots) | runs on a laptop CPU/GPU; the demo model |
-| Builder (large) | same family at 7–9B, GGUF Q4_K_M | llama.cpp (GPU ≥8 GB) or vLLM with guided decoding on the Plaksha HPC (`rtx24`) | needed for the RQ2 grid |
-| Decision controller | Llama 3.2 1B Instruct, GGUF Q8_0 (alt: Llama 3.2 3B Instruct) | llama.cpp, its own `llm-decider` container | small footprint, runs next to the builder on a laptop |
+| Builder / lead / subagents (small) | Qwen3.5 ~0.8B instruct, GGUF Q8_0 (and Q4_K_M for the optional quantisation study) | llama.cpp `llama-server` (OpenAI-compatible, `json_schema` grammar, `-np 4` parallel slots) | the demo model; ≈1 GB VRAM |
+| Builder (large) | same family at 7–9B, GGUF Q4_K_M | llama.cpp on the laptop GPU (profile below) | needed for the RQ2 grid |
+| Decision controller | Llama 3.2 1B Instruct, GGUF Q8_0 (alt: Llama 3.2 3B Instruct) | llama.cpp, its own `llm-decider` container | on the GPU with the 0.8B builder, on the CPU with the 7–9B builder |
 
-**Local-only policy.** AgentOS uses **no paid or frontier LLM APIs**. There is no API spend and no API keys. Every model is an open-weight checkpoint served by llama.cpp (laptop) or vLLM/llama.cpp (Plaksha HPC). Cost is controlled with compute budgets instead:
+**Local-only policy.** AgentOS uses **no paid or frontier LLM APIs**. There is no API spend and no API keys. Every model is an open-weight checkpoint served by llama.cpp on the laptop. Cost is controlled with compute budgets instead:
 - **per run:** step, generated-token and wall-time limits (§9.5)
 - **per experiment batch:** a GPU-hour cap set in `config/experiments/*.yaml`; the runner stops when it is reached
-- **on the HPC:** jobs request only the `rtx24` preset and declare their time limits
+- **per grid batch:** 7–9B trials run one at a time; batches are resumable, so overnight runs can stop and continue
 
-The `LLMClient` refuses any base URL that isn't a local or HPC-internal endpoint listed in `config/models.yaml`.
+The `LLMClient` refuses any base URL that isn't a local endpoint (or the optional HPC tunnel) listed in `config/models.yaml`.
 
 Exact checkpoint names, quantisations and checksums are pinned in `config/models.yaml`. Verify the available sizes in the chosen Qwen family before freezing the grid. The large model should come from the **same family** as the small one, so model size is the only thing that changes.
+
+### 15.1 Hardware: one laptop runs everything
+Intel Core Ultra 7 255HX (20 cores), 32 GB RAM, **NVIDIA RTX 5060 Laptop GPU, 8 GB** (Blackwell, sm_120), Windows 11 + Docker Desktop (WSL2, GPU support). The demo and the full grid run here. The Plaksha HPC has no container runtime (no Docker, Podman or Apptainer), so it can't host environments. Its only possible role is an optional fallback that serves the large model through an SSH tunnel while environments stay on the laptop.
+
+| Profile | `llm-builder` (GPU) | `llm-decider` | VRAM (approx.) |
+|---|---|---|---|
+| small | Qwen ~0.8B Q8_0, ctx 8k, `-np 4` | Llama 3.2 1B Q8_0, GPU | ≈ 3 GB |
+| large | Qwen 7–9B Q4_K_M, ctx 8k, `-np 2`, KV cache `q8_0` | Llama 3.2 1B Q8_0, **CPU** | ≈ 5–5.5 GB weights + 1–1.5 GB KV |
+
+- llama.cpp is built from a pinned commit with **CUDA ≥ 12.8** and `CMAKE_CUDA_ARCHITECTURES=120` (`docker/llama.Dockerfile`), because Blackwell GPUs need CUDA 12.8+. Containers get the GPU through `gpus: all`.
+- Only one profile is loaded at a time. 0.8B trials can run 2–3 in parallel; 7–9B trials run one at a time.
+- `-np` differs between the profiles, so the subagent-speedup measurement uses the small profile only.
+- **One-time setup:** move the Docker Desktop disk image to `D:` (C: has ~10 GB free); set `UV_CACHE_DIR`, `HF_HOME` and the GGUF directory on `D:`; `.wslconfig` with `memory=20GB`, `processors=16`; run the grid plugged in, in the high-performance power mode.
 
 The `LLMClient` wraps OpenAI-compatible endpoints. It handles JSON-schema constrained output, token and latency accounting, a response log for replay, and retries.
 
@@ -571,40 +618,172 @@ The `LLMClient` wraps OpenAI-compatible endpoints. It handles JSON-schema constr
 `session.started` · `phase.changed` · `decision.made` · `llm.call` (role, model, tokens in/out, latency, parse_ok) · `action.proposed` · `action.rejected` · `docs.retrieved` · `api.probe` · `note.added` · `subagent.spawned` · `subagent.completed` · `tool.spec_written` · `tool.code_written` · `tool.tests_written` · `tool.static_check` · `tool.test_run` · `tool.diagnosis` · `tool.repair` · `tool.registered` · `tool.called` · `tool.result` · `doc.correction_accepted` · `app.version_changed` · `run.submitted` · `run.gave_up` · `verifier.result` · `budget.warning`
 
 ### 16.3 API (FastAPI)
-| Method | Path | Purpose |
-|---|---|---|
-| POST | `/sessions` | start `{app, version, seed, objective_id, config}` |
-| GET | `/sessions/{id}/events` | SSE stream (live or replay) |
-| POST | `/sessions/{id}/replay?speed=2` | replay a recorded session |
-| POST | `/apps/generate` | AppForge `{seed, difficulty}` (demo) |
-| POST | `/apps/{app}/version` | switch live version (operator only) |
-| GET | `/tools`, `/tools/{name}/versions` | registry and version diffs |
-| GET | `/sessions/{id}/verifier` | verifier result (revealed after submit) |
+The Control API serves the frontend, the experiment runner and the event stream. Its full endpoint list is in §17.4, because most endpoints exist to drive the demo frontend.
 
 ---
 
-## 17. Dashboard
+## 17. Frontend and control plane (results + live demo)
 
-Next.js app on the SSE stream. Designed for the demo first.
+**End goal:** a web frontend that runs the whole experiment from buttons, with no terminal:
+1. **Launch App:** the test application (ShopSim, or an AppForge seed) starts in its **own isolated Docker environment**.
+2. **Launch Agent:** our agent with the harness starts in **another isolated Docker environment**. It can reach the app only through the public API, and never its admin port, its database or the internet.
+3. **Give an objective:** pick one of the app's objectives, then watch the agent research, build, test and repair its MCP tool live.
+4. **Results:** the hidden verifier's verdict is revealed after submit. A separate Results area shows the experiment grid (§18) and lets you replay any recorded run.
+
+The same frontend serves the **judges' demo** (§19) and the **team's results analysis**. Every view is driven by the event stream (§16), so a live run and a replay look identical.
+
+### 17.1 Run flow
 
 ```
+[Launch App] ──► Env Manager creates session networks + simapp-live/staging (seed, version)
+                 ◄── env.app_ready   (health OK, row counts, docs available)
+[Launch Agent] ─► Env Manager starts the harness container (model, config N-S … FSD-L, budgets)
+                 ◄── env.agent_ready (LLM servers reachable, docs indexed)
+[Run objective] ► Control API sends the objective to the harness
+                 ◄── session.started … live events (phases, decisions, tool builds, repairs)
+                 ◄── run.submitted | run.gave_up
+                 Control API runs the hidden verifier (admin snapshot diff)
+                 ◄── verifier.result (shown only now)
+[Switch to v2] ─► admin version switch on the live app ◄── app.version_changed
+[Run again]   ─► same agent, same registry: self-healing (§6.7)
+[Teardown]    ─► all session containers + networks removed; the event log is kept for replay
+```
+
+Button states follow the flow: **Launch Agent** is enabled only when the app is healthy, and **Run objective** only when the agent is ready. Each step shows a status light and its container logs.
+
+### 17.2 Runtime topology: one isolated environment per session
+
+```
+ HOST (127.0.0.1 only)
+ ┌──────────────┐  REST + SSE  ┌─────────────────────────────── control plane ────────────────────────────┐
+ │ Frontend     │ ───────────► │ Control API (FastAPI) ── Env Manager + Sandbox Broker ── Docker Engine   │
+ │ (Next.js)    │              │   event store (JSONL)     verifier (hidden/, runs here only)             │
+ └──────────────┘              └──────┬──────────────────────────┬───────────────────────────────────────┘
+                                      │ net ctrl_<sid>            │ net agent_<sid>
+                                      │ (admin API only)          │ (objective in, events out, LLM calls)
+             ┌────────────────────────▼───────┐      ┌────────────▼──────────────┐    ┌──────────────────┐
+  APP ENV    │ simapp-live-<sid>   :8000 /:9000│      │ harness-<sid>             │───►│ llm-builder      │
+             │ simapp-staging-<sid>:8000 /:9000│      │ agent loop, RAG, builder, │    │ llm-decider      │
+             └────────────────────────▲───────┘      │ registry, MCP client       │    │ (shared, long-   │
+                                      │ :8000 only    └────────────┬──────────────┘    │  lived)          │
+                                      │                            │ tool bundles →   └──────────────────┘
+                     net sim_<sid> (internal: no internet)         │  Sandbox Broker
+                                      │                            ▼  (ctrl plane)
+                                      └──────────────── sandbox-<sid>-<tool>  (generated MCP tools)
+  AGENT ENV  = harness-<sid> + its sandboxes
+```
+
+| Network (per session) | Members | Purpose |
+|---|---|---|
+| `sim_<sid>` (internal) | simapp live/staging (public :8000 only), harness, sandboxes | the agent's only view of the app |
+| `agent_<sid>` | harness, Control API (incl. Sandbox Broker), LLM servers | objective in, events out, model calls, sandbox requests |
+| `ctrl_<sid>` | Control API, simapp live/staging (admin :9000 only, via `*-admin` alias) | reset, snapshot, version switch, verifier |
+
+**Isolation guarantees** (each one is an integration test):
+- The harness is **not** on `ctrl_<sid>`, so it can't reach the admin API, snapshots or the verifier. The admin API binds only to the ctrl alias (as in today's `docker-compose.yml`).
+- `sim_<sid>` is internal, so the agent and its tools have no internet. Sessions can't see each other.
+- The harness has **no Docker access**. Tool sandboxes are started by the **Sandbox Broker** in the control plane, with a fixed profile on `sim_<sid>` (§14.2). Generated code never runs on the host, or in the harness container.
+- The harness image doesn't contain `hidden/`. The verifier runs only in the Control API container.
+- Everything binds to `127.0.0.1` on the host. No authentication is needed for a local demo; a shared token is optional when the API is exposed.
+
+Session lifecycle: `CREATED → APP_READY → AGENT_READY → RUNNING → SUBMITTED → VERIFIED → TORN_DOWN`, with an `ERROR` state carrying the failing step and its logs. The **Env Manager** (`agentos/env/manager.py`) is the only component that talks to Docker, for apps, harnesses and tool sandboxes. Every trial gets a fresh environment (§14.1). The experiment runner (§18) uses the same Env Manager in headless mode, so the demo and the experiments run identical environments.
+
+### 17.3 Frontend architecture
+
+**Stack:** Next.js (App Router) + TypeScript, Tailwind + shadcn/ui, Zustand (client state), TanStack Query (REST), native `EventSource` (SSE), Monaco diff editor (code versions), Recharts (results), React Flow (agent tree). It runs locally (`npm run dev`, or as a container for the demo).
+
+**Core principle: the UI is a pure function of the event stream.** One reducer, `applyEvent(state, event)`, builds the whole session view from events. Live runs feed it from SSE, and replays feed it from the stored JSONL at any speed. The frontend never computes results itself: verifier verdicts and metrics arrive as events or API data.
+
+```
+dashboard/
+├── app/
+│   ├── page.tsx                      # Launch: app + agent + objective (the demo start screen)
+│   ├── sessions/page.tsx             # history: all runs, filter, replay
+│   ├── sessions/[id]/page.tsx        # live / replay run view
+│   ├── sessions/[id]/result/page.tsx # verifier verdict + run metrics
+│   ├── results/page.tsx              # experiment results (§18 figures and tables)
+│   └── apps/[app]/page.tsx           # app info: docs browser, objectives, env status
+├── components/
+│   ├── launch/      AppLauncher, AgentLauncher, ObjectivePicker, EnvStatusLight, ContainerLogs
+│   ├── run/         RunHeader, AgentTree, ToolStudio (spec · slot code · diff · tests · diagnosis),
+│   │                AppStatePanel, DocsPanel, Timeline, OperatorBar (v2 switch, pause, stop, speed)
+│   ├── result/      VerdictCard, ChecksList, UnexpectedChanges, RunMetrics, ToolVersions
+│   └── results/     SuccessByLevelChart, ScaffoldingVsScale, AblationTable, SubagentSpeedup, ControllerAccuracy
+├── lib/
+│   ├── api.ts       # typed REST client (types generated from the Pydantic JSON Schemas)
+│   ├── events.ts    # SSE client with reconnect + resume from last seq
+│   └── reducer.ts   # applyEvent(): event stream → session view state
+└── store/session.ts # Zustand store: current session, replay cursor, speed
+```
+
+**Screens:**
+
+```
+LAUNCH (/)
+┌──────────────────────────────┬──────────────────────────────┬──────────────────────────────┐
+│ 1 · TEST APPLICATION         │ 2 · AGENT                    │ 3 · OBJECTIVE                │
+│ App: ShopSim ▾ | AppForge    │ Model: Qwen 0.8B ▾ | 7–9B    │ ○ L1 Platinum customers MH   │
+│ Seed: 42   Version: v1 ▾     │ Harness: full ▾ | naive      │ ● L3 Delay compensation      │
+│ [ Launch App ]               │ Subagents: on  Controller:   │ ○ L4 Rebalance Pune stock    │
+│ ● live ✓  ● staging ✓        │ Decision LLM ▾  Budget: 60   │   …                          │
+│ 520 customers · 32 doc pages │ [ Launch Agent ]  ● ready ✓  │ [ Run objective ]            │
+│ ▸ logs                       │ ▸ logs                       │                              │
+└──────────────────────────────┴──────────────────────────────┴──────────────────────────────┘
+
+RUN (/sessions/[id]): the layout below, plus OperatorBar: [Switch to v2] [Pause] [Stop] [Replay ×2]
 ┌───────────────────────────────────────────────────────────────────────────────┐
-│ App: ordernest@v1 (seed 1337) · Objective · Model: 0.8B · Phase: REPAIR · ⏱ ⛁ │
+│ App: shopsim@v1 (seed 42) · Objective · Model: 0.8B · Phase: REPAIR · ⏱ ⛁    │
 ├───────────────────┬────────────────────────────────┬──────────────────────────┤
 │ AGENT TREE        │ TOOL STUDIO                    │ APP STATE                │
-│ lead              │ spec · code (diff v0.1→v0.2)   │ live DB counters         │
-│ ├ researcher-1 ✓  │ tests ✓✓✗  static ✓  smoke ✓   │ staging calls            │
-│ ├ researcher-2 ✓  │ diagnosis: "cursor pagination" │ verifier (hidden until   │
-│ └ debugger    ⟳   │                                │ submit) → ✓ / ✗          │
+│ lead              │ spec · code (diff v0.1→v0.2)   │ live/staging request     │
+│ ├ researcher-1 ✓  │ tests ✓✓✗  static ✓  smoke ✓   │ counts, 429s, 503s,      │
+│ ├ researcher-2 ✓  │ diagnosis: "cursor pagination" │ token refreshes          │
+│ └ debugger    ⟳   │                                │ verifier: hidden 🔒      │
 ├───────────────────┴────────────────────────────────┴──────────────────────────┤
 │ DOCS PANEL: retrieved chunks highlighted · ⚠ verified corrections             │
 ├───────────────────────────────────────────────────────────────────────────────┤
 │ TIMELINE: phases · decisions (controller, confidence) · errors · repairs      │
 └───────────────────────────────────────────────────────────────────────────────┘
+
+RESULT (/sessions/[id]/result)
+  VERDICT ✓ / ✗ · score · checks (e.g. "18/18 eligible orders compensated") · unexpected changes
+  metrics: steps, tokens, wall time, repairs, subagents, parse failures · tool versions + final code
+
+RESULTS (/results)
+  scaffolding-vs-scale chart (success by level × config) · ablation table · subagent speedup ·
+  controller accuracy vs human labels · trap-handling heatmap · filter by app / config / split
 ```
-Operator controls: **Generate app (seed)**, **Start**, **Switch to v2**, **Replay**, **Speed**.
-Results view: grid charts from §18 (success by model × harness, subagent speedup, repairs distribution).
-Fallback: a Streamlit version on the same events if the frontend falls behind.
+
+What the frontend may show, and when:
+- The **verifier verdict and checks** appear only after `run.submitted` or `run.gave_up`.
+- The **App State panel** shows only public counters (`/admin/stats`): request counts, 429s, 503s, token refreshes. It never shows DB contents or expected answers during a run.
+- The **docs panel** shows only the public docs. Doc drift is shown only after the run, as part of the results.
+
+### 17.4 Control API (FastAPI)
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/environments` | **Launch App** `{app, seed, version}` → `env_id`; creates networks + simapp live/staging |
+| GET | `/environments/{env_id}` | status: containers, health, ports, row counts |
+| GET | `/environments/{env_id}/logs?container=` | SSE container logs (launch panel) |
+| POST | `/environments/{env_id}/agent` | **Launch Agent** `{model, config, budgets}` → harness container |
+| POST | `/environments/{env_id}/version` | switch the live app to v2 (operator only) |
+| DELETE | `/environments/{env_id}` | teardown (event logs are kept) |
+| POST | `/sessions` | **Run objective** `{env_id, objective_id}` → `session_id` |
+| GET | `/sessions` | history (filter by app, config, status) |
+| GET | `/sessions/{id}/events?from_seq=` | SSE event stream (live, or replay with `?speed=`) |
+| POST | `/sessions/{id}/control` | `pause` / `resume` / `stop` |
+| GET | `/sessions/{id}/result` | verifier result + metrics (403 until submit) |
+| GET | `/apps`, `/apps/{app}/objectives`, `/apps/{app}/docs/{page}` | catalogue for the launch screen |
+| POST | `/apps/generate` | AppForge `{seed, difficulty}` |
+| GET | `/tools`, `/tools/{name}/versions` | registry and version diffs |
+| GET | `/results`, `/results/{grid}` | aggregated experiment results (§18) |
+
+The harness ↔ Control API link runs on `agent_<sid>`: the harness receives the objective and control commands, and `POST`s event batches that the API appends to the store and fans out over SSE.
+
+### 17.5 Fallbacks
+- **Replay mode:** any recorded session plays back through the same UI. This is the demo safety net (§19).
+- **Pre-warmed environments:** before the demo, launch the app and agent, so a click shows "ready" immediately.
+- **Streamlit fallback** on the same Control API, if the Next.js frontend falls behind schedule.
 
 ---
 
@@ -659,13 +838,13 @@ Every config runs only on local models. There is no frontier upper bound; the 7�
 - Failure taxonomy: categorise failed runs by trap and phase, and pick qualitative case studies.
 
 ### 18.5 Compute estimate (to refine in week 1)
-About 46 tasks × 8 configs × 3 trials ≈ 1,100 runs, plus ablations. 0.8B runs are cheap on a laptop. 7–9B runs: batch them on the HPC through Slurm with the vLLM/llama.cpp server inside the job. Run curated tasks and dev seeds first, then cut the grid if time runs short (headline configs: N-S, F-S, FSD-S, N-L, FSD-L).
+About 46 tasks × 8 configs × 3 trials ≈ 1,100 runs, plus ablations. Everything runs on the laptop (§15.1). 0.8B runs are cheap and run 2–3 in parallel. 7–9B runs are sequential: at an estimated ≈10 min each (measure in week 3), ≈550 large runs are ≈90 h of overnight batches. Run curated tasks and dev seeds first, then cut the grid if time runs short (headline configs: N-S, F-S, FSD-S, N-L, FSD-L).
 
 ---
 
 ## 19. Demo plan
 
-About 6–7 minutes, everything offline on one laptop, 0.8B model.
+About 6–7 minutes, everything offline on one laptop, 0.8B model, driven entirely from the frontend (§17): **Launch App → Launch Agent → Run objective**. Pre-warm both environments before the judges arrive.
 
 1. **Opening (30 s).** "This app will be generated in front of you. No model has seen it. A 0.8B model, running offline on this laptop, will read its docs, build its own MCP tool, and complete a task on it." Turn off Wi-Fi.
 2. **A judge picks a seed (30 s).** AppForge generates `ordernest@v1` (for example). The docs appear in the docs panel. The judge picks an objective from 3 options.
@@ -689,19 +868,19 @@ About 6–7 minutes, everything offline on one laptop, 0.8B model.
 |---|---|---|
 | Language / env | Python 3.11+, `uv` | ecosystem; reproducible lockfile |
 | Schemas | Pydantic v2 | action union, specs, results; JSON Schema for grammars |
-| MCP | official MCP Python SDK (FastMCP servers, `ClientSession` over stdio) | standard protocol |
+| MCP | official MCP Python SDK (FastMCP servers, `ClientSession` over streamable HTTP inside the sandbox network) | standard protocol |
 | Agent harness | **our own** (asyncio) | the core contribution; full control over context and decoding |
-| Local inference | llama.cpp `llama-server` (GGUF; JSON-schema grammars; parallel slots); vLLM on HPC | runs offline on a laptop; constrained decoding |
+| Local inference | llama.cpp `llama-server` (GGUF; JSON-schema grammars; parallel slots); CUDA 12.8+ build for the RTX 5060 | runs offline on a laptop; constrained decoding |
 | Fake app runtime | FastAPI + in-memory SQLite (stdlib `sqlite3`) + Faker | ShopSim hand-built; AppForge spec-driven; deterministic |
 | Docs rendering | Jinja2 → markdown | AppForge |
 | Retrieval | `rank-bm25` + `sentence-transformers` (bge-small) + numpy/FAISS | small corpus, no extra service |
 | Sandbox | Docker (compose; internal network); Docker SDK for Python | isolation and reproducibility |
 | Static checks | ruff, bandit, custom AST checker | generated-code safety |
 | Registry / events | SQLite + JSONL | simple, replayable |
-| Backend | FastAPI + SSE | dashboard streaming |
-| Frontend | Next.js + Tailwind + a chart library; Monaco diff viewer | demo quality |
+| Backend | FastAPI + SSE + Docker SDK (Env Manager) | control plane, live streaming, per-session isolated environments |
+| Frontend | Next.js (App Router, TS) + Tailwind/shadcn, Zustand, TanStack Query, Recharts, React Flow, Monaco diff | launch screen, live run view, results; one event reducer for live and replay |
 | Analysis | pandas, scipy, matplotlib / seaborn, Jupyter | experiment results |
-| Compute | laptop (demo, 0.8B); Plaksha HPC (7–9B grid) | |
+| Compute | one laptop: RTX 5060 8 GB, 32 GB RAM (demo and full grid) | Plaksha HPC only as an optional model-serving fallback |
 
 ---
 
@@ -733,16 +912,17 @@ AIP2-project/
 │   ├── builder/             # spec, templates, slot writer, tests-as-data runner, repair
 │   ├── sandbox/             # docker runner, static checks
 │   ├── registry/            # tool versions, provenance
-│   ├── mcp_client/          # stdio client to sandboxed servers
+│   ├── mcp_client/          # MCP client (streamable HTTP) to sandboxed servers
 │   ├── llm/                 # OpenAI-compatible client, grammar, accounting, response log
 │   ├── events/              # schemas, bus, JSONL sink, replay
 │   ├── naive/               # baseline ReAct harness
-│   ├── api/                 # FastAPI + SSE
+│   ├── api/                 # Control API: FastAPI + SSE, sessions, environments, results (§17.4)
+│   ├── env/                 # SimEnv (admin wrapper) + Env Manager (per-session Docker environments, §17.2)
 │   └── cli.py               # agentos run / replay / reset / generate
 ├── templates/mcp_tool/      # server.py.j2
-├── docker/                  # sandbox.Dockerfile, simapp.Dockerfile, harness.Dockerfile, llama.Dockerfile
+├── docker/                  # simapp, harness (no hidden/), sandbox, llama, api, dashboard Dockerfiles
 ├── experiments/             # runner, aggregation, notebooks, figures
-├── dashboard/               # Next.js app
+├── dashboard/               # Next.js frontend: launch, live run, result, results, replay (§17.3)
 ├── data/                    # runs/, registry.db, indices (gitignored)
 └── tests/                   # unit + integration tests for everything above
 ```
@@ -759,7 +939,7 @@ AIP2-project/
 5. Subagents (research ∥, build ∥ test).
 6. Decision LLM controller (D1–D4).
 7. 0.8B and 7–9B served locally, with constrained decoding.
-8. Event log + replay + a dashboard (Tool Studio, Agent Tree, App State, Timeline).
+8. Event log + replay + the frontend (§17): **Launch App / Launch Agent / Run objective** buttons with isolated Docker environments, the live run view (Agent Tree, Tool Studio, App State, Docs, Timeline), the verifier verdict and a results page.
 9. Experiments: N-S, F-S, FSD-S, N-L, FSD-L on curated tasks.
 
 **Then:** AppForge + generated test seeds, ClinicSim, the full grid and ablations, self-healing set, reuse set, quantisation study.
@@ -780,12 +960,12 @@ Twelve weeks; adjust to the term calendar. The order matters more than the dates
 | **3 Tool Builder** | 5–6 | template, slot writing, tests-as-data, sandbox, static checks, registry, repair loop, MCP smoke | 7–9B completes an L3 ShopSim objective with ≥1 repair; 0.8B completes L1–L2 |
 | **4 Subagents + controller** | 7–8 | subagent manager, archetypes, rule controller, Decision LLM, corrections memory | FSD-S runs end to end; decisions logged and labelable |
 | **5 AppForge + v2** | 8–9 | generator, solvability check, dev/test seeds, v2 deltas, ClinicSim | 30 test seeds generated and validated; self-heal works on ShopSim |
-| **6 Dashboard + replay** | 7–10 (in parallel) | Tool Studio, Agent Tree, App State, Docs panel, Timeline, operator controls, replay | rehearsal demo runs end to end from the dashboard |
-| **7 Experiments + write-up** | 10–12 | grid runs (HPC for 7–9B), ablations, decision labelling, analysis, report, demo rehearsal, backup video | all §18.3 metrics with CIs; demo rehearsed ≥5 times |
+| **6 Frontend + control plane** | 7–10 (in parallel) | Env Manager (isolated app + agent environments), Control API, launch screen, live run view, result + results pages, replay | the demo runs end to end from the buttons: launch app → launch agent → objective → verdict |
+| **7 Experiments + write-up** | 10–12 | grid runs (laptop; 7–9B overnight), ablations, decision labelling, analysis, report, demo rehearsal, backup video | all §18.3 metrics with CIs; demo rehearsed ≥5 times |
 
 **Team split (2 people), detailed in [TEAM.md](TEAM.md):**
-1. **Ishan: Tool Factory and environment.** SimApp (done), Tool Builder, sandbox + MCP client, registry, docs RAG + corrections memory, AppForge, experiment runner.
-2. **Soham: Agent brain and demo surface.** LLM serving + `LLMClient`, harness core, subagents, controller (rules + Decision LLM), naive baseline, events/API/replay, dashboard.
+1. **Ishan: Tool Factory and environment.** SimApp (done), Tool Builder, sandbox + MCP client, registry, docs RAG + corrections memory, Env Manager (isolated app + agent environments), AppForge, experiment runner.
+2. **Soham: Agent brain and demo surface.** LLM serving + `LLMClient`, harness core, subagents, controller (rules + Decision LLM), naive baseline, events, Control API + frontend (launch, live run, results, replay).
 
 Week 1 is joint: shared contracts (`agentos/schemas/`, `LLMClient`, `DocsIndex`, `Workbench`, `SimEnv`) plus fakes, so that both tracks can build in parallel. Integration milestones M0–M5 are in TEAM.md.
 
@@ -802,9 +982,10 @@ Tests for every component start in week 1.
 | Traps are too hard or too easy | tune hint strength per trap on dev seeds; the solvability check guarantees every task can be solved |
 | Generated apps are unsolvable or trivial | reference-solution check + non-triviality check in AppForge |
 | Nondeterminism ruins the demo | fixed seeds, single-slot deterministic mode for the demo, replay fallback, backup video |
-| 7–9B too slow on a laptop | run the grid on the HPC; the laptop runs the 0.8B demo |
+| 7–9B too slow or too big for the 8 GB laptop GPU | Q4_K_M + `q8_0` KV cache + ctx 8k + decider on CPU; measure in week 3; cut the grid to the headline configs; last resort: serve only the large model from the HPC through an SSH tunnel |
 | Docker friction on Windows | Docker Desktop + WSL2 set up in week 1; `make` targets for everything |
 | Scope creep (generator, dashboard polish) | MVP first (§22); Streamlit fallback; FleetSim and the quantisation study are optional |
+| Harness needs Docker to start sandboxes | it doesn't: the Sandbox Broker in the control plane starts them with a fixed profile (§14.2); the harness has no Docker access and is never on the ctrl network; checked by integration tests (§14.4) |
 | Benchmark leakage | `hidden/` never mounted into harness/sandbox; test seeds untouched during development |
 | Agents "game" the tests | the Test Writer sees only the spec; tests frozen during repair; the hidden reference test set measures tool validity |
 
@@ -818,7 +999,7 @@ Tests for every component start in week 1.
 - **Subagents** started by the model, and a **local Decision LLM controller**.
 - A **Tool Builder** pipeline producing standard MCP servers, with sandboxed testing and repair.
 - Docs **RAG with a verified-corrections memory**.
-- A **dashboard** with live and replay modes.
+- A **frontend** that launches the app and the agent in isolated Docker environments, takes an objective, shows the run live, reveals the verifier verdict, and presents the experiment results (live and replay).
 - The experimental study: scaffolding vs scale, subagents, controller, self-healing, ablations.
 
 ### 25.2 Abstract
@@ -827,7 +1008,7 @@ Tests for every component start in week 1.
 Tool-using agents are typically limited to the integrations their developers provide, and strong results usually rely on large frontier models. We study whether a small local language model (~0.8B parameters) can learn an application it has never seen, from its documentation alone, and extend its own capabilities by building the tool it needs. We introduce SimApp, a reproducible Docker environment of fake applications with REST APIs, documentation, and realistic traps such as pagination, token expiry, rate limits and documentation drift, together with AppForge, a generator that creates new applications from a seed so they cannot have been memorised. Our agent harness, written from scratch, combines Pydantic-typed actions with grammar-constrained decoding, phase-restricted action spaces, documentation retrieval with a verified-corrections memory, self-directed parallel subagents, and a local decision LLM that controls the workflow. The agent writes a specification, generates a Model Context Protocol (MCP) server, tests it against a disposable staging copy of the application, diagnoses failures, and repairs the tool until it completes the objective, which a hidden database-level verifier then checks. We compare ~0.8B and 7–9B models with and without the harness, with and without subagents, and with rule-based versus LLM-based control, to measure how much engineering scaffolding can substitute for model scale.
 
 ### 25.3 Open decisions (defaults in brackets)
-1. **Hardware for 7–9B** [laptop if GPU ≥8 GB, otherwise Plaksha HPC for the grid].
+1. **Hardware for 7–9B:** decided. The laptop (RTX 5060 8 GB) runs everything (§15.1); the HPC is only a serving fallback.
 2. **Team and timeline** [4 people, 12 weeks].
 3. **Exact checkpoints** [Qwen3.5 ~0.8B + same-family 7–9B for the builder; Llama 3.2 1B Instruct (alt 3B) for the decision LLM; confirm sizes and pin checksums in `config/models.yaml`].
 
