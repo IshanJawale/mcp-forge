@@ -2,7 +2,7 @@
 
 ShopSim is the simulated application that AgentOS agents have to learn and operate (PLAN.md §6–7).
 It is a deterministic, seeded Indian e-commerce marketplace with a realistic partner API,
-31 pages of documentation (some of it deliberately wrong), and traps that make naive tools fail.
+32 pages of documentation (some of it deliberately wrong), and traps that make naive tools fail.
 
 ## Run it
 

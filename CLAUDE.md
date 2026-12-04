@@ -12,7 +12,7 @@ AgentOS (AIP-2 project) studies whether **small local models (~0.8B) can learn a
 3. Reproducibility matters as much as the features: anything that affects a run must be in the config or the seed.
 
 ## Status
-- **Built:** `simapp/` (ShopSim app, admin API, CLI, verifier utils, 31-page docs, 8 objectives), `hidden/shopsim/` (verifiers, reference client + solutions, doc drift list), `tests/simapp/`, `docker/simapp.Dockerfile`, `docker-compose.yml` (SimApp services only).
+- **Built:** `simapp/` (ShopSim app, admin API, CLI, verifier utils, 32-page docs, 8 objectives), `hidden/shopsim/` (verifiers, reference client + solutions, doc drift list), `tests/simapp/`, `docker/simapp.Dockerfile`, `docker-compose.yml` (SimApp services only).
 - **Planned:** everything under `agentos/`, `appforge/`, `templates/`, `config/`, `experiments/`, `dashboard/`.
 - See `simapp/README.md` before changing ShopSim. Never "fix" the intentional doc drift.
 
