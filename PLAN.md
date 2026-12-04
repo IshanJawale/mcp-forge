@@ -74,7 +74,7 @@ Agentic systems are capped by the tools developers have already built. They fail
 | RQ1 | Can a small local model (~0.8B) learn an unseen application from its documentation and build a working MCP tool that completes an objective? | verifier success rate on curated + generated apps |
 | RQ2 | How much of the gap between ~0.8B and 7–8B does the harness close? | success / repairs / tokens across the model × harness grid |
 | RQ3 | Do subagents that the model starts itself help, and when? | success, wall time, tokens: subagents on vs off |
-| RQ4 | Is a local decision LLM a better workflow controller than fixed rules? | outcome metrics + agreement with hand-labelled decision points |
+| RQ4 | Is a local decision LLM a better workflow controller than fixed rules? Does a purpose-built decision model (Laya, fine-tuned on our runs) beat both? | outcome metrics + agreement with hand-labelled decision points |
 | RQ5 | Can the agent detect and repair a tool that broke because the app changed? | recovery rate and repairs needed after the v1 → v2 switch |
 
 **Hypothesis.** The harness (structured actions, phase-restricted grammars, retrieval, templates, test-driven repair) explains most of the difference between "fails" and "succeeds" for small models. Model size matters most on the hardest objectives (several traps at once). Subagents help on objectives with independent parts and cost extra tokens on simple ones.
@@ -426,6 +426,19 @@ Hand-written rules for the same decision points. Examples: start research subage
 - **Outcome-based:** success rate, steps, tokens for rules vs LLM controller.
 - **Label-based:** sample about 200 decision points from logged runs. Two team members label the best decision blind and record their agreement. Report controller accuracy against those labels.
 
+### 11.4 Extension: a purpose-built decision model (Laya), fine-tuned on our runs
+D1–D5 are exactly the input a *decision model* expects: a state plus typed questions with fixed options. So besides general small LLMs, we test **Laya** (Convai Innovations, Apache 2.0): a ModernBERT-large encoder (~421M) with a decision head that scores every option of a question in **one forward pass** and returns **calibrated probabilities**. That gives a real value for the `confidence` field, where a generative model only writes one out.
+
+- **Why Laya:** the only candidate that is truly light. It runs on CPU in < 1 GB at millisecond latency, next to the 9B builder on the GPU and on the Mac. It is fine-tunable and fully local. **Runner-up:** Strands Decider 2B (AWS, Apache 2.0, published training data and scripts, 4K input; ~5× the compute). **Rejected:** Clef-Flash (9B, Qwen3.5-9B base) doesn't fit next to the 9B builder, can't run on the Mac, and a 9B decider steering a 0.8B builder would confound the small-model question. Clef (27B) doesn't fit at all. Jev is API-only.
+- **Fine-tuning is required:** the base checkpoint is near chance zero-shot (reported 0.36 vs 0.32 random on typed decisions).
+- **Interface:** a decision model is not an OpenAI-compatible chat model, so the controller calls deciders through a `Decider` interface (`decide(state, decision_id, options) -> {decision, confidence, reason}`), with implementations for rules, `LLMClient` and Laya. Laya runs locally through ONNX (onnxruntime, like the docs embedder); `reason` is templated from the top probabilities. Each D1–D5 becomes one typed question (≤ 20 options); the serialised `ControllerState` must stay **≤ 512 tokens** (Laya's English input budget).
+- **Data:** every decision point the controller logs (state, decision id, options, choice) in grid runs on **dev objectives and seeds only**. A 0.8B run yields ~10–30 decision points; ~150 runs give ~2,000.
+- **Labels:** (1) *outcome*: decisions in runs the verifier passed, cheap but noisy; (2) *branching*: at a logged decision point, restore the app snapshot and replay to that point, try every option, and label by which ones lead to success. This gives true soft labels, a good fit for Laya's calibrated training objective, at ~4× the runs. The §11.3 human labels are evaluation-only, never training data.
+- **Training:** full fine-tune on Ishan's RTX 5060 (bf16, 512 tokens, 3–5 epochs, ~10–30 min per run), with Convai's fine-tuning code. PyTorch lives in a separate `train` dependency group, so the main project stays PyTorch-free. Checkpoint, data hash and seed go into `config/models.yaml` and `config/experiments/`.
+- **Evaluation:** (1) accuracy + calibration (Brier, ECE) on held-out decision points (held-out objectives; never AppForge test seeds); (2) end to end: FSD-S with fine-tuned Laya vs the other controllers (§18.2 controller ablation).
+- **Risk:** if the 0.8B builder rarely succeeds, there are few positive examples. Branching labels and 9B runs (FSD-L) supply them.
+- **Schedule:** needs S9's decision logging (week ~6). Data collection, training and evaluation run in **weeks 7–9**, about 1–1.5 person-weeks. Owner: Ishan (GPU, TEAM.md I17); the `Decider` hook belongs to Soham (S9).
+
 ---
 
 ## 12. Documentation RAG and the corrections memory
@@ -579,6 +592,7 @@ These are Docker integration tests (`-m docker`). They gate every Env Manager ch
 | Builder / lead / subagents (small) | Qwen3.5 ~0.8B instruct, GGUF Q8_0 (and Q4_K_M for the optional quantisation study) | llama.cpp `llama-server` (OpenAI-compatible, `json_schema` grammar, `-np 4` parallel slots) | the demo model; ≈1 GB VRAM |
 | Builder (large) | same family at 7–9B, GGUF Q4_K_M | llama.cpp on the laptop GPU (profile below) | needed for the RQ2 grid |
 | Decision controller | Llama 3.2 1B Instruct, GGUF Q8_0 (alt: Llama 3.2 3B Instruct) | llama.cpp, its own `llm-decider` container | on the GPU with the 0.8B builder, on the CPU with the 7–9B builder |
+| Decision model (extension, §11.4) | Laya (~421M ModernBERT-large + decision head), fine-tuned on our decision points | onnxruntime on CPU, in-process | CPU, any profile; training on the RTX 5060 |
 
 **Local-only policy.** AgentOS uses **no paid or frontier LLM APIs**. There is no API spend and no API keys. Every model is an open-weight checkpoint served by llama.cpp on the laptop. Cost is controlled with compute budgets instead:
 - **per run:** step, generated-token and wall-time limits (§9.5)
@@ -808,7 +822,7 @@ The harness ↔ Control API link runs on `agent_<sid>`: the harness receives the
 Every config runs only on local models. There is no frontier upper bound; the 7–9B model is the "strong" reference.
 
 **Harness ablations** (on FSD-S, then FSD-L if compute allows): no constrained decoding · no phases (all actions always allowed) · docs dumped instead of retrieved · no corrections memory · no observation normalisation · no repair loop (one shot) · verifier feedback `binary` instead of `none`.
-**Controller ablation (on FSD-S):** rules vs Llama 3.2 1B vs Llama 3.2 3B vs Qwen ~0.8B as the decision LLM, to see whether controller size or family matters.
+**Controller ablation (on FSD-S):** rules vs Llama 3.2 1B vs Llama 3.2 3B vs Qwen ~0.8B as the decision LLM, to see whether controller size or family matters; plus the decision model **Laya, zero-shot and fine-tuned on our runs** (§11.4), to see whether a purpose-built decision model beats a general small LLM. Optional runner-up: Strands Decider 2B.
 **Optional:** Q4 vs Q8 quantisation of the 0.8B model; a D5 escalation config (0.8B escalates to 7–9B).
 
 ### 18.2 Task suite

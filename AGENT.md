@@ -190,6 +190,7 @@ All subagents: depth 1 (they can't start subagents), their own context, a scoped
 | **Model** | `llm-decider`: local Llama 3.2 1B Instruct by default (alt: Llama 3.2 3B), its own llama.cpp server; never a paid API |
 | **Input** | `ControllerState {phase, steps_used, budget_left, last_observations (3, normalised), test_pass_ratio, error_categories, repair_count, open_subagents, objective_level_guess}` |
 | **Output** | `{decision: <enum>, confidence: float, reason: str}` for D1–D5 (PLAN §11.1) |
+| **Alternatives** | Behind one `Decider` interface: rules (§11.2), any `LLMClient` model, or the decision model **Laya** (PLAN §11.4: one forward pass, calibrated probabilities, `reason` templated). Keep the serialised `ControllerState` ≤ 512 tokens so Laya can read it |
 | **Called** | at phase ends, after every failed test run or tool call, when a guard fires, and every 10 steps |
 
 Prompt skeleton:
