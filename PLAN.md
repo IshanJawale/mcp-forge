@@ -337,6 +337,12 @@ RESEARCH ─► SPEC ─► BUILD ─► TEST ──pass──► REGISTER ─�
 ```
 Each phase allows only a subset of actions. Example: TEST allows only `run_tests`, `note` and `read_doc`. A smaller action space means a smaller grammar and fewer mistakes from a small model. Phase transitions belong to the **controller** (§11), not the acting model.
 
+When subagents are disabled, the lead writes test cases in BUILD. For read-only objectives,
+the lead submits the answer as JSON text in `submit.answer_json` for the harness to validate
+against the objective's `answer_schema`. The initial read-only harness follows
+RESEARCH → SELF_CHECK → SUBMIT. The lead requests `start_self_check` after research and
+the rules controller requires a successful public GET in SELF_CHECK before submission.
+
 ### 9.4 Context manager
 Small models have small effective context windows. The context is assembled from fixed-budget slots (token counts are configurable; defaults assume an 8k effective window):
 

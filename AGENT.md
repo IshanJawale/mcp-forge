@@ -37,7 +37,7 @@ class SpawnSubagents(BaseModel): type: Literal["spawn_subagents"]; tasks: list[S
 class WaitSubagents(BaseModel):  type: Literal["wait_subagents"];  ids: list[str]
 class ProposeDocCorrection(BaseModel):
     type: Literal["propose_doc_correction"]; chunk_id: str; claim: str; observed: str; evidence: list[str]
-class Submit(BaseModel):       type: Literal["submit"];       summary: str; self_check: str
+class Submit(BaseModel):       type: Literal["submit"];       summary: str; self_check: str; answer_json: str | None = None
 class GiveUp(BaseModel):       type: Literal["give_up"];      reason: str
 
 Action = Annotated[Union[...], Field(discriminator="type")]
@@ -58,7 +58,7 @@ class SubagentTask(BaseModel):
 |---|---|
 | RESEARCH | `search_docs`, `read_doc`, `api_probe`, `note`, `spawn_subagents`, `wait_subagents`, `propose_doc_correction` |
 | SPEC | `search_docs`, `read_doc`, `note`, `write_spec` |
-| BUILD | `write_code`, `read_doc`, `note`, `spawn_subagents`, `wait_subagents` |
+| BUILD | `write_code`, `write_tests`, `read_doc`, `note`, `spawn_subagents`, `wait_subagents` |
 | TEST | `run_tests`, `note`, `read_doc` |
 | REPAIR | `search_docs`, `read_doc`, `api_probe`, `write_code`, `note`, `spawn_subagents` (debugger only), `wait_subagents`, `propose_doc_correction` |
 | REGISTER | `register_tool` |
@@ -67,6 +67,16 @@ class SubagentTask(BaseModel):
 | SUBMIT | `submit`, `give_up` |
 
 `give_up` is allowed in every phase once ≥50% of the budget is used.
+
+In runs with subagents disabled, the lead writes the tests during BUILD. For answer objectives,
+`submit.answer_json` carries the exact JSON value as text for validation against the objective's
+`answer_schema`. For action objectives the field is optional.
+
+The read-only harness follows RESEARCH → SELF_CHECK → SUBMIT. In RESEARCH it supports
+`search_docs`, `read_doc`, `api_probe`, `note`, and `start_self_check`. The rules controller
+accepts `start_self_check` after a docs retrieval and a successful public GET. A successful
+GET in SELF_CHECK unlocks SUBMIT. The read-only harness ends the run after three consecutive
+invalid model actions.
 
 ### 2.4 Observation format (what the model sees back)
 Observations are normalised and short:

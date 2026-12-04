@@ -6,3 +6,39 @@ Small local models that learn unseen applications from their documentation and b
 - [AGENT.md](AGENT.md): runtime agent specifications
 - [CLAUDE.md](CLAUDE.md): contributor / coding-assistant guide
 - [simapp/README.md](simapp/README.md): ShopSim, the simulated application the agents work on
+
+## Local model smoke test
+
+Download the [Qwen 0.8B Q8_0 checkpoint](https://huggingface.co/ggml-org/Qwen3.5-0.8B-GGUF/blob/1c0b529/Qwen3.5-0.8B-Q8_0.gguf)
+as `data/models/builder-small.gguf`. Compare its SHA-256 to
+`config/models.yaml` before starting the server.
+
+```sh
+uv sync --locked
+docker compose up -d llm-builder
+curl --fail http://127.0.0.1:8080/health
+AGENTOS_RUN_LLM=1 uv run pytest -m llm
+```
+
+Run the test once the health endpoint returns HTTP 200. It requests a grammar-constrained
+RESEARCH action and validates the response against the same Pydantic schema. The standard
+test suite uses scripted or mocked responses and needs no model.
+
+To start the separate decision server, place the
+[Llama 3.2 1B Q8_0 checkpoint](https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF/blob/2f11551/Llama-3.2-1B-Instruct-Q8_0.gguf)
+at `data/models/decider.gguf`, check its SHA-256, and run `docker compose up -d llm-decider`.
+
+## Run the first read-only objective
+
+With `llm-builder` healthy, start ShopSim in another terminal with `uv run simapp serve`.
+From the repository root, run:
+
+```sh
+uv run python -m agentos run --objective shopsim-platinum-maharashtra
+```
+
+This reads the public ShopSim documentation through the keyword index, probes the public API
+with GET requests, and checks the result before submitting an integer answer. The CLI prints
+the submission and the path to its JSONL trace under `data/runs/`. The optional
+`AGENTOS_RUN_LLM=1 uv run pytest -m llm` suite grades the answer against a fresh seed-42
+ShopSim instance, including a check for side effects.
