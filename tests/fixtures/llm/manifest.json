@@ -1,0 +1,50 @@
+[
+  {
+    "objective": "shopsim-courier-delays",
+    "model": "builder-small",
+    "checkpoint": "Qwen3.5-0.8B-Q8_0.gguf",
+    "quantization": "Q8_0",
+    "sha256": "49738991d8d1441056f9048043a518bf61ff8c83bb51eed9b621358f7797da30",
+    "seed": 42,
+    "version": "v1",
+    "docs": "hybrid",
+    "log": "tests/fixtures/llm/builder-small/shopsim-courier-delays.jsonl",
+    "status": "budget_exhausted",
+    "answer": null,
+    "verifier_success": false,
+    "llm_calls": 20,
+    "app_requests": 5
+  },
+  {
+    "objective": "shopsim-late-pune-march",
+    "model": "builder-small",
+    "checkpoint": "Qwen3.5-0.8B-Q8_0.gguf",
+    "quantization": "Q8_0",
+    "sha256": "49738991d8d1441056f9048043a518bf61ff8c83bb51eed9b621358f7797da30",
+    "seed": 42,
+    "version": "v1",
+    "docs": "hybrid",
+    "log": "tests/fixtures/llm/builder-small/shopsim-late-pune-march.jsonl",
+    "status": "budget_exhausted",
+    "answer": null,
+    "verifier_success": false,
+    "llm_calls": 3,
+    "app_requests": 0
+  },
+  {
+    "objective": "shopsim-platinum-maharashtra",
+    "model": "builder-small",
+    "checkpoint": "Qwen3.5-0.8B-Q8_0.gguf",
+    "quantization": "Q8_0",
+    "sha256": "49738991d8d1441056f9048043a518bf61ff8c83bb51eed9b621358f7797da30",
+    "seed": 42,
+    "version": "v1",
+    "docs": "hybrid",
+    "log": "tests/fixtures/llm/builder-small/shopsim-platinum-maharashtra.jsonl",
+    "status": "submitted",
+    "answer": 13,
+    "verifier_success": true,
+    "llm_calls": 5,
+    "app_requests": 3
+  }
+]

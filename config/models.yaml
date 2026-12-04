@@ -10,6 +10,17 @@ models:
     temperature: 0
     seed: 42
     max_tokens: 1024
+  builder-large:
+    # Same family as builder-small, so model size is the only change (PLAN §15). GPU profile "large"
+    # (config/gpu-large.env) serves it on the same port: only one builder is loaded at a time.
+    model: llm-builder
+    base_url: http://127.0.0.1:8080/v1
+    checkpoint: Qwen3.5-9B-Q4_K_M.gguf  # unsloth/Qwen3.5-9B-GGUF @ 3885219b6810b007914f3a7950a8d1b469d598a5
+    quantization: Q4_K_M
+    sha256: 03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8
+    temperature: 0
+    seed: 42
+    max_tokens: 1024
   decider:
     model: llm-decider
     base_url: http://127.0.0.1:8081/v1

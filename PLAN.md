@@ -592,12 +592,15 @@ Exact checkpoint names, quantisations and checksums are pinned in `config/models
 ### 15.1 Hardware: one laptop runs everything (Ishan's)
 Intel Core Ultra 7 255HX (20 cores), 32 GB RAM, **NVIDIA RTX 5060 Laptop GPU, 8 GB** (Blackwell, sm_120), Windows 11 + Docker Desktop (WSL2, GPU support). The demo and the full grid run here. The Plaksha HPC has no container runtime (no Docker, Podman or Apptainer), so it can't host environments. Its only possible role is an optional fallback that serves the large model through an SSH tunnel while environments stay on the laptop.
 
-| Profile | `llm-builder` (GPU) | `llm-decider` | VRAM (approx.) |
-|---|---|---|---|
-| small | Qwen ~0.8B Q8_0, ctx 8k, `-np 4` | Llama 3.2 1B Q8_0, GPU | ≈ 3 GB |
-| large | Qwen 7–9B Q4_K_M, ctx 8k, `-np 2`, KV cache `q8_0` | Llama 3.2 1B Q8_0, **CPU** | ≈ 5–5.5 GB weights + 1–1.5 GB KV |
+| Profile | `llm-builder` (GPU) | `llm-decider` | GPU memory, measured | Builder speed, measured |
+|---|---|---|---|---|
+| small | Qwen3.5-0.8B Q8_0, 8k ctx per slot, `-np 4` | Llama 3.2 1B Q8_0, GPU | 3.1 GB of 8 GB (both models) | 263 tok/s generation, 547 tok/s prompt; decider 210 tok/s |
+| large | Qwen3.5-9B Q4_K_M, 8k ctx per slot, `-np 2`, KV cache `q8_0` | Llama 3.2 1B Q8_0, **CPU** | 6.0 GB of 8 GB | 56 tok/s generation, 151 tok/s prompt; decider 47 tok/s (CPU) |
 
-- llama.cpp is built from a pinned commit with **CUDA ≥ 12.8** and `CMAKE_CUDA_ARCHITECTURES=120` (`docker/llama.Dockerfile`), because Blackwell GPUs need CUDA 12.8+. Containers get the GPU through `gpus: all`.
+- **Known issue, large profile (2026-12-05):** serving and benchmarks are stable (15 × 512-token completions, max 75 °C / 99 W), but 3 of 3 recording sessions crashed the Docker WSL VM with a *virtual* machine check (`mce: Bank 0 b200000080060001, Processor context corrupt`, random CPU) when ShopSim reset while the 9B model was loaded; one run also logged a `dxgkrnl` GPU sync warning in `llama-server`. No host WHEA or thermal events. Suspected: the 5.7 GB GGUF memory-mapped from the Windows `D:` bind mount. Next to try: `--no-mmap`, then a newer WSL / NVIDIA driver. The small profile is unaffected.
+
+- llama.cpp comes from the official `server-cuda` image **pinned by digest**, built with **CUDA 12.8.1**, which Blackwell (sm_120) needs; no own Dockerfile. Containers get the GPU through `gpus: all`. GPU serving lives in `docker-compose.gpu.yml`, an overlay on the CPU-only `docker-compose.yml` (which stays usable on the Mac), with one env file per profile: `config/gpu-small.env`, `config/gpu-large.env`. Both profiles serve the builder on `:8080`; the agent picks `--model builder-small` or `builder-large` (`config/models.yaml`). The large builder is **Qwen3.5-9B Q4_K_M** (unsloth GGUF, same family as the 0.8B, so size is the only change), sha256-pinned.
+- **Measured** (`experiments/bench_serving.py`, 256-token completions, temp 0): see the table below. Re-run after any image or driver change.
 - **Development machines (TEAM.md, Machines):** only Ishan's laptop has a GPU, so all GPU serving, 7–9B runs, recordings, the grid and the demo happen there. Soham's Intel MacBook has no NVIDIA GPU; it develops against fakes and recorded replies, and can run the 0.8B / 1B models on CPU for smoke tests.
 - Only one profile is loaded at a time. 0.8B trials can run 2–3 in parallel; 7–9B trials run one at a time.
 - `-np` differs between the profiles, so the subagent-speedup measurement uses the small profile only.

@@ -44,7 +44,10 @@ uv run ruff check .
 uv run simapp serve                            # ShopSim: API :8000, admin :9000 (X-Admin-Token)
 uv run simapp snapshot --out data/seed42.json
 docker compose up -d simapp-live simapp-staging
-docker compose --profile inference up -d      # llm-builder :8080, llm-decider :8081 (models in data/models/)
+docker compose --profile inference up -d      # CPU llama.cpp (any machine): llm-builder :8080, llm-decider :8081
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml --env-file config/gpu-small.env --profile inference up -d  # GPU, Ishan's laptop (gpu-large.env for 9B)
+uv run python -m experiments.bench_serving    # tokens/s + VRAM of the running builder
+uv run python -m experiments.record --model builder-small   # recording session → tests/fixtures/llm/ (GPU laptop)
 docker build -f docker/sandbox.Dockerfile -t agentos/sandbox:dev .
 AGENTOS_RUN_DOCKER=1 uv run pytest -m docker  # SimEnv vs compose + sandbox hardening
 AGENTOS_RUN_LLM=1 uv run pytest -m llm        # live model tests
