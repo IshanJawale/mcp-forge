@@ -74,7 +74,7 @@ cd dashboard && npm install && npm run dev
 - `.env` is gitignored. The SimApp API key is a fake task credential. No real API keys are used anywhere in the project.
 
 ## Hard rules
-- **Local models only, zero API spend.** Never add paid or frontier LLM APIs, their SDKs, or API-key configs. `LLMClient` talks only to local OpenAI-compatible servers (llama.cpp; the optional HPC fallback) listed in `config/models.yaml`. Builder = Qwen (~0.8B / 7–9B); decision LLM = Llama 3.2 1B (alt 3B). Cost is controlled through step/token/GPU-hour budgets.
+- **Local models only, zero API spend.** Never add paid or frontier LLM APIs, their SDKs, or API-key configs. `LLMClient` talks only to local OpenAI-compatible servers (llama.cpp; the optional HPC fallback) listed in `config/models.yaml`. Builder = Qwen (~0.8B / 7–9B); decision LLM = Llama 3.2 1B (alt 3B); extension: the local decision model Laya, fine-tuned on our decision points (PLAN §11.4, onnxruntime in-process). Cost is controlled through step/token/GPU-hour budgets.
 - **Generated code never runs on the host.** Only in sandbox containers on the session's internal sim network (no internet), started by the Sandbox Broker. The harness never gets Docker access.
 - **Every trial starts from scratch:** fresh app, harness and sandbox containers, with the clean start verified (PLAN §14.1). Carry-over happens only when the experiment config names it.
 - The agent must never access the SimApp DB, admin port, verifier or `hidden/`. Keep it that way in compose files, mounts and RAG indexing.

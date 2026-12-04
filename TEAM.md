@@ -85,7 +85,8 @@ implementation of each, then build against the fakes until we integrate.
 | I14 | **Env Manager**: per-session networks (`sim/agent/ctrl_<sid>`), app + harness containers, a fresh environment per trial (clean-start fingerprint, leak check, opt-in carry-over), harness image without `hidden/`, session lifecycle, isolation integration tests | §14.1, §17.2 | 1.0 | Docker integration tests (§14.4): harness can't reach admin, DB or internet; sessions can't see each other |
 | I15 | **GPU model serving on the laptop** (moved from S2). *Status: small profile ✅; large profile serves and benchmarks, but crashes the WSL VM during recordings (PLAN §15.1 known issue)*: llama.cpp image with CUDA ≥ 12.8 for the RTX 5060 (sm_120), `small` / `large` VRAM profiles in compose, choose and checksum the 7–9B checkpoint in `config/models.yaml`, measure tokens/s and VRAM (week 3) | §15, §15.1 | 0.75 | both profiles healthy on the GPU; `-m llm` passes on each |
 | I16 | **Live runs and recordings** for both tracks. *Status: tooling + 0.8B recordings ✅ (`experiments/record.py`, `agentos/llm/recorded.py`); 9B recordings blocked on I15*: recording sessions (0.8B and 7–9B replies for Soham's prompts, controller and harness tests, committed under `tests/fixtures/llm/`), and the live milestone checks M1–M3 | §14.3, §16 | 0.5 | recordings replay through Soham's tests without a model |
-| | **Total** (I5 and I8 moved to Soham as S13 and S14) | | **≈ 13.25** | |
+| I17 | **Laya decision model (extension)**: export Laya to ONNX for the `Decider` interface, build the decision-point dataset from grid logs (outcome + branching labels, dev seeds only), fine-tune on the RTX 5060 (`train` dependency group), evaluate accuracy + calibration, then the controller ablation runs. Weeks 7–9 | §11.4 | 1.25 | held-out decision points; FSD-S with fine-tuned Laya |
+| | **Total** (I5 and I8 moved to Soham as S13 and S14; I17 is an extension) | | **≈ 14.5** | |
 
 Stretch (whoever is ahead): ClinicSim via AppForge, the self-healing and reuse task sets.
 
@@ -101,7 +102,7 @@ Stretch (whoever is ahead): ClinicSim via AppForge, the self-healing and reuse t
 | S6 | Parser, repair prompts, guards (repetition, budgets, give-up), `api_probe` (GET-only) | §9.5 | 0.5 | unit tests (tests first) |
 | S7 | Lead + `researcher` prompts | AGENT.md §3–4 | 0.5 | recorded outputs (from I16 recording sessions) |
 | S8 | Subagent manager: parallel asyncio, scopes, depth/concurrency limits, typed results, timeouts | §10 | 1.5 | fakes; scope-rule tests |
-| S9 | Controller: rule baseline + Decision LLM (D1–D5), decision logging | §11 | 1.5 | recorded decision points |
+| S9 | Controller: rule baseline + Decision LLM (D1–D5) behind a `Decider` interface (rules / `LLMClient` / Laya, §11.4), decision logging with the full `ControllerState` (≤ 512 tokens, the training data for I17) | §11 | 1.5 | recorded decision points |
 | S10 | Naive ReAct baseline harness | §9.6 | 0.5 | same fakes |
 | S11 | Control API (FastAPI): environments/sessions/results endpoints over the Env Manager, harness ↔ API link, SSE, record/replay | §17.4 | 1.0 | `FakeEnvManager` + a recorded event log |
 | S12 | Frontend (Next.js): Launch screen (Launch App / Launch Agent / Run objective + status lights + logs), live run view (Agent Tree, Tool Studio, App State, Docs, Timeline, operator bar), result page, results page (§18 charts), history + replay. Streamlit fallback | §17.3 | 3.0 | runs on `FakeEnvManager` + replayed logs, no live model needed |
