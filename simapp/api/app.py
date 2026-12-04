@@ -33,6 +33,8 @@ def create_app(state: SimState) -> FastAPI:
 
     @app.middleware("http")
     async def request_accounting(request: Request, call_next):
+        if request.url.path == "/health":  # liveness probes must not move the simulated clock
+            return await call_next(request)
         state.request_seq += 1
         request.state.request_id = f"req_{state.request_seq:07d}"
         state.stats["requests"] += 1

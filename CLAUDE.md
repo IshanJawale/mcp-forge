@@ -13,12 +13,13 @@ AgentOS (AIP-2 project) studies whether **small local models (~0.8B) can learn a
 4. Reproducibility matters as much as the features: anything that affects a run must be in the config or the seed.
 
 ## Status
-- **Built:** `simapp/` (ShopSim app, admin API, CLI, verifier utils, 32-page docs, 8 objectives), `hidden/shopsim/` (verifiers, reference client + solutions, doc drift list), `tests/simapp/`, `docker/simapp.Dockerfile`, `docker-compose.yml` (SimApp services only).
-- **Planned:** everything under `agentos/`, `appforge/`, `templates/`, `config/`, `experiments/`, `dashboard/`.
+- **Built:** `simapp/` (ShopSim app, admin API, CLI, verifier utils, 32-page docs, 8 objectives), `hidden/shopsim/` (verifiers, reference client + solutions, doc drift list), `tests/simapp/`, `docker/simapp.Dockerfile`, `docker-compose.yml` (SimApp + `inference` profile).
+- **Built in `agentos/`:** contracts + fakes (`schemas/tools.py`, `builder/`, `rag/`), `env/` SimEnv (reset, snapshot, version, GET probe, clean-start check, injected verifier), `docker/sandbox.Dockerfile` (locked deps), and Soham's `llm/`, `events/`, `schemas/actions.py`, read-only harness.
+- **Planned:** the rest of `agentos/`, `appforge/`, `templates/`, `config/`, `experiments/`, `dashboard/`.
 - See `simapp/README.md` before changing ShopSim. Never "fix" the intentional doc drift.
 
 ## Stack
-Python 3.11+, `uv`, Pydantic v2, official MCP Python SDK (FastMCP over streamable HTTP inside the sandbox network), our own asyncio harness (no LangGraph/LangChain), llama.cpp `llama-server` (GGUF, JSON-schema grammars, parallel slots, CUDA 12.8+ build), FastAPI + SQLite (SimApp, API), rank-bm25 + sentence-transformers, Docker Compose, Next.js dashboard, pytest, ruff, bandit.
+Python 3.11+, `uv`, Pydantic v2, official MCP Python SDK 2.x (`MCPServer`, formerly FastMCP; streamable HTTP inside the sandbox network), our own asyncio harness (no LangGraph/LangChain), llama.cpp `llama-server` (GGUF, JSON-schema grammars, parallel slots, CUDA 12.8+ build), FastAPI + SQLite (SimApp, API), rank-bm25 + sentence-transformers, Docker Compose, Next.js dashboard, pytest, ruff, bandit.
 
 ## Repo map (planned)
 ```
@@ -43,6 +44,11 @@ uv run ruff check .
 uv run simapp serve                            # ShopSim: API :8000, admin :9000 (X-Admin-Token)
 uv run simapp snapshot --out data/seed42.json
 docker compose up -d simapp-live simapp-staging
+docker compose --profile inference up -d      # llm-builder :8080, llm-decider :8081 (models in data/models/)
+docker build -f docker/sandbox.Dockerfile -t agentos/sandbox:dev .
+AGENTOS_RUN_DOCKER=1 uv run pytest -m docker  # SimEnv vs compose + sandbox hardening
+AGENTOS_RUN_LLM=1 uv run pytest -m llm        # live model tests
+uv run python -m agentos run --objective shopsim-platinum-maharashtra   # read-only agent run
 ```
 Planned:
 ```bash
