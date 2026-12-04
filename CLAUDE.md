@@ -8,8 +8,9 @@ AgentOS (AIP-2 project) studies whether **small local models (~0.8B) can learn a
 
 ## Priorities
 1. End-to-end on ShopSim first (PLAN §22 MVP), then AppForge, the grid and polish.
-2. The harness and the Tool Builder are the core contributions. The dashboard serves the demo; don't over-polish it early.
-3. Reproducibility matters as much as the features: anything that affects a run must be in the config or the seed.
+2. The harness and the Tool Builder are the core contributions. The frontend serves the demo; don't over-polish it early.
+3. **End goal (PLAN §17):** a frontend with **Launch App** (test app in its own isolated Docker environment), **Launch Agent** (harness in a separate isolated Docker environment that reaches only the app's public API), **Run objective**, a live run view, the verifier verdict, and a results page. Demo and experiments use the same Env Manager.
+4. Reproducibility matters as much as the features: anything that affects a run must be in the config or the seed.
 
 ## Status
 - **Built:** `simapp/` (ShopSim app, admin API, CLI, verifier utils, 31-page docs, 8 objectives), `hidden/shopsim/` (verifiers, reference client + solutions, doc drift list), `tests/simapp/`, `docker/simapp.Dockerfile`, `docker-compose.yml` (SimApp services only).
@@ -29,7 +30,7 @@ templates/     MCP tool template (server.py.j2)
 docker/        Dockerfiles; docker-compose.yml at root
 config/        models.yaml, harness.yaml, experiments/
 experiments/   grid runner, aggregation, notebooks
-dashboard/     Next.js app
+dashboard/     Next.js frontend: launch app/agent, live run, verdict, results, replay (PLAN §17)
 tests/         tests for all of the above
 ```
 

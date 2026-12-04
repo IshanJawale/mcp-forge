@@ -1,10 +1,12 @@
-# AgentOS environment (PLAN §6, §13). Only the SimApp services exist so far; llm-builder,
+# AgentOS dev environment (PLAN §6, §13). Only the SimApp services exist so far; llm-builder,
 # llm-decider, api and sandbox services are added as those components are built.
+# For the demo and the experiments, the Env Manager (PLAN §17.2) creates the same isolation per
+# session (sim_/agent_/ctrl_<sid> networks) through the Docker SDK; this file is for development.
 #
 # Networks:
 #   agentos_sim  internal (no internet). Agent sandboxes and MCP tools live here and can reach the
 #                public SimApp API only.
-#   ctrl         harness/dashboard/verifier control plane. The admin API binds only to the
+#   ctrl         Control API / verifier control plane (the harness is never on it). The admin API binds only to the
 #                container's ctrl-network address (alias *-admin), so agentos_sim cannot reach it.
 
 x-simapp: &simapp
