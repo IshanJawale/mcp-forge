@@ -36,7 +36,8 @@ implementation of each, then build against the fakes until we integrate.
 | `SimEnv`: `reset`, `snapshot`, `set_version`, `probe_get`, `verify` | `agentos/env/` | Ishan | thin wrapper over the admin API (already exists) |
 
 **Rules for shared files:**
-- `agentos/schemas/` is co-owned. Changes go through a PR that the other person reviews.
+- `agentos/schemas/` is co-owned. Either of us can change and merge it, but the PR must say what changed and
+  the other person must get a heads-up (see Working agreements), because their code depends on it.
 - If you change a schema, also update the fakes and the grammar check (CLAUDE.md hard rule).
 
 **Week 1 also:**
@@ -117,8 +118,14 @@ At each milestone, swap the fakes for the real parts. Whoever's part breaks inte
 
 - **Branches:** `ishan/<topic>` and `soham/<topic>` → PR into `main`. Keep PRs small, and give each one PLAN §
   reference (CLAUDE.md).
-- **Review:** PRs touching `agentos/schemas/`, `config/` or `docker-compose.yml` need the other person's
-  approval. Everything else can be self-merged once tests pass.
+- **Merging:** all code goes through PRs, but **no approval is needed**. Either of us can merge any PR
+  ourselves once `pytest` and `ruff` pass. Never merge red.
+- **Heads-up for shared files:** if a PR changes `agentos/schemas/`, `config/` or `docker-compose.yml`,
+  message the other person when you merge it, and update the fakes in the same PR, so their branch
+  doesn't break silently.
+- **Authorship:** every commit and push is made by Ishan or Soham, under our own git identities. AI tools
+  (Claude, Codex, Copilot or any other) may help write code, but they are **never** listed as authors or
+  co-authors: no `Co-Authored-By:` trailers, no "Generated with ..." lines in commits or PR descriptions.
 - **Tests:** `uv run pytest` and `uv run ruff check .` must pass before merging. Never commit code
   that only works with a live model: record the responses.
 - **Sync:** a 15-minute check-in twice a week. Keep a "blocked on" list at the top of the PR
