@@ -589,7 +589,7 @@ The `LLMClient` refuses any base URL that isn't a local endpoint (or the optiona
 
 Exact checkpoint names, quantisations and checksums are pinned in `config/models.yaml`. Verify the available sizes in the chosen Qwen family before freezing the grid. The large model should come from the **same family** as the small one, so model size is the only thing that changes.
 
-### 15.1 Hardware: one laptop runs everything
+### 15.1 Hardware: one laptop runs everything (Ishan's)
 Intel Core Ultra 7 255HX (20 cores), 32 GB RAM, **NVIDIA RTX 5060 Laptop GPU, 8 GB** (Blackwell, sm_120), Windows 11 + Docker Desktop (WSL2, GPU support). The demo and the full grid run here. The Plaksha HPC has no container runtime (no Docker, Podman or Apptainer), so it can't host environments. Its only possible role is an optional fallback that serves the large model through an SSH tunnel while environments stay on the laptop.
 
 | Profile | `llm-builder` (GPU) | `llm-decider` | VRAM (approx.) |
@@ -598,6 +598,7 @@ Intel Core Ultra 7 255HX (20 cores), 32 GB RAM, **NVIDIA RTX 5060 Laptop GPU, 8 
 | large | Qwen 7–9B Q4_K_M, ctx 8k, `-np 2`, KV cache `q8_0` | Llama 3.2 1B Q8_0, **CPU** | ≈ 5–5.5 GB weights + 1–1.5 GB KV |
 
 - llama.cpp is built from a pinned commit with **CUDA ≥ 12.8** and `CMAKE_CUDA_ARCHITECTURES=120` (`docker/llama.Dockerfile`), because Blackwell GPUs need CUDA 12.8+. Containers get the GPU through `gpus: all`.
+- **Development machines (TEAM.md, Machines):** only Ishan's laptop has a GPU, so all GPU serving, 7–9B runs, recordings, the grid and the demo happen there. Soham's Intel MacBook has no NVIDIA GPU; it develops against fakes and recorded replies, and can run the 0.8B / 1B models on CPU for smoke tests.
 - Only one profile is loaded at a time. 0.8B trials can run 2–3 in parallel; 7–9B trials run one at a time.
 - `-np` differs between the profiles, so the subagent-speedup measurement uses the small profile only.
 - **One-time setup:** move the Docker Desktop disk image to `D:` (C: has ~10 GB free); set `UV_CACHE_DIR`, `HF_HOME` and the GGUF directory on `D:`; `.wslconfig` with `memory=20GB`, `processors=16`; run the grid plugged in, in the high-performance power mode.
@@ -964,8 +965,8 @@ Twelve weeks; adjust to the term calendar. The order matters more than the dates
 | **7 Experiments + write-up** | 10–12 | grid runs (laptop; 7–9B overnight), ablations, decision labelling, analysis, report, demo rehearsal, backup video | all §18.3 metrics with CIs; demo rehearsed ≥5 times |
 
 **Team split (2 people), detailed in [TEAM.md](TEAM.md):**
-1. **Ishan: Tool Factory and environment.** SimApp (done), Tool Builder, sandbox + MCP client, registry, docs RAG + corrections memory, Env Manager (isolated app + agent environments), AppForge, experiment runner.
-2. **Soham: Agent brain and demo surface.** LLM serving + `LLMClient`, harness core, subagents, controller (rules + Decision LLM), naive baseline, events, Control API + frontend (launch, live run, results, replay).
+1. **Ishan: Tool Factory and environment.** SimApp (done), Tool Builder, sandbox + MCP client, docs RAG + corrections memory, Env Manager (isolated app + agent environments), GPU model serving + live runs and recordings (the only GPU machine), AppForge, experiment runner.
+2. **Soham: Agent brain and demo surface.** `LLMClient` (CPU profile), harness core, static checks, registry, subagents, controller (rules + Decision LLM), naive baseline, events, Control API + frontend (launch, live run, results, replay).
 
 Week 1 is joint: shared contracts (`agentos/schemas/`, `LLMClient`, `DocsIndex`, `Workbench`, `SimEnv`) plus fakes, so that both tracks can build in parallel. Integration milestones M0–M5 are in TEAM.md.
 
