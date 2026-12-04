@@ -182,7 +182,7 @@ The verifier is **hidden from the agent** by default. The agent must check its o
 | API | ~40 endpoints under `/v1` and `/v2`. OpenAPI/Swagger disabled, so the docs are the only reference |
 | Clock | simulated: starts 2026-04-01 10:00 IST and advances 1 s per request, so results are deterministic |
 | Admin port | `:9000`, `X-Admin-Token`: reset (with config overrides), version switch, snapshot, stats. Bound only on the control network |
-| Docs (RAG corpus) | 31 markdown pages in `simapp/docs/shopsim/`, with intentional drift listed in `hidden/shopsim/doc_drift.yaml` |
+| Docs (RAG corpus) | 32 markdown pages in `simapp/docs/shopsim/`, with intentional drift listed in `hidden/shopsim/doc_drift.yaml` |
 | Objectives | 8 (L1–L4) in `simapp/objectives/shopsim.yaml`. Verifiers and reference solutions in `hidden/shopsim/` |
 
 **AppForge apps (later, §8)** use the generic, spec-driven runtime below. The verifier interface (snapshot → diff → per-objective `check`) and the admin API are shared, so the harness can't tell the two kinds apart.
@@ -489,10 +489,11 @@ Small models write structured test cases more reliably than pytest code, so the 
 class TestCase(BaseModel):
     name: str
     args: dict                         # tool arguments
-    expect: Expectation                # one of:
-    # {kind:"ok"} | {kind:"count", path:"refunded", op:">=", value:1}
-    # {kind:"field", path:"items[*].reason", equals:"DELAY"}
-    # {kind:"no_error"} | {kind:"idempotent"}  (call twice → no duplicate effect on staging)
+    expect: Expectation                # one of (agentos/schemas/tools.py):
+    # {kind:"ok"} | {kind:"error", code?:"invalid_input"}   (result vs error envelope)
+    # {kind:"count", path:"refunded", op:">=", value:1}
+    # {kind:"field", path:"items[*].reason", equals:"DELIVERY_DELAY"}
+    # {kind:"idempotent"}  (call twice → no duplicate effect on staging)
 ```
 The harness runs each case: reset staging → call the tool over MCP in the sandbox → evaluate the expectation. Built-in **harness tests** always run too: schema conformance, a no-crash fuzz test from the input schema, and idempotency (where writes are involved).
 
@@ -714,7 +715,7 @@ AIP2-project/
 │   ├── admin.py  cli.py     # admin API (:9000); `simapp serve | snapshot`
 │   ├── verifier.py          # snapshot diff, Allowed side effects, VerifierResult
 │   ├── objectives/          # public objective text (shopsim.yaml)
-│   └── docs/shopsim/        # 31-page documentation = RAG corpus (with intentional drift)
+│   └── docs/shopsim/        # 32-page documentation = RAG corpus (with intentional drift)
 ├── appforge/                # generator, generic spec runtime, domain templates, solvability check
 ├── hidden/                  # BUILT for ShopSim: verifiers, reference client + solutions, doc_drift.yaml
 │                            # (never mounted into agent/sandbox, never indexed)
