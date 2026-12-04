@@ -44,7 +44,7 @@ implementation of each, then build against the fakes until we integrate.
 **Week 1 also:**
 - Ishan: `SimEnv` (wrapping the existing admin API) and the sandbox base image.
 - Soham: llama.cpp serving for the 0.8B model in compose (`llm-builder`, `llm-decider`) and `config/models.yaml`.
-- Exit test: the 0.8B model returns a schema-valid action through `LLMClient` + grammar, and `SimEnv.reset()` / `verify()` work against Docker.
+- Exit test: the 0.8B model returns a schema-valid action through `LLMClient` + grammar, and `SimEnv.reset()` / `verify()` work against Docker. ✅ Passed: live `-m llm` tests, `-m docker` tests, and the read-only agent solved `shopsim-platinum-maharashtra` (verifier PASS) on a clean-start Docker app.
 
 ---
 
@@ -52,12 +52,12 @@ implementation of each, then build against the fakes until we integrate.
 
 | # | Work | PLAN § | Est. (wk) | How it's tested without Soham's parts |
 |---|---|---|---|---|
-| I1 | `SimEnv` wrapper + sandbox base image (`agentos-sandbox:py311`) | §6, §14 | 0.5 | against the Docker SimApp |
+| I1 | `SimEnv` wrapper + sandbox base image (`agentos-sandbox:py311`) ✅ | §6, §14 | 0.5 | against the Docker SimApp |
 | I2 | Docs RAG: heading chunker, BM25 + `bge-small`, RRF, metadata | §12.1 | 1.0 | retrieval tests: query → expected page (e.g. "refund COD" → refund-policy) |
 | I3 | Corrections memory: evidence check, priority retrieval, per-version store | §12.2 | 0.5 | unit tests with recorded probe events |
 | I4 | Template `server.py.j2` + slot rendering + per-slot re-check | §13.3 | 0.75 | render the known-good tools |
 | I5 | Static checks: ruff, AST import allowlist, banned calls, bandit | §13.5 | 0.5 | good and bad code fixtures |
-| I6 | Sandbox Broker (control plane: fixed profile, bundle volumes, staging reset, timeouts) + MCP client over streamable HTTP | §14.2 | 1.5 | a hand-written FastMCP tool runs against staging through the broker; the harness has no Docker access |
+| I6 | Sandbox Broker (control plane: fixed profile, bundle volumes, staging reset, timeouts) + MCP client over streamable HTTP | §14.2 | 1.5 | a hand-written MCPServer tool runs against staging through the broker; the harness has no Docker access |
 | I7 | Tests-as-data runner + built-in harness tests (schema, fuzz, idempotency) + failure normalisation | §13.4 | 1.25 | the hidden reference tools must pass, and broken variants must fail |
 | I8 | Registry (SQLite): versions, provenance, lifecycle, diffs | §13.7 | 0.5 | unit tests |
 | I9 | Repair mechanics: frozen tests/spec, slot patching, version bumps, attempt history | §13.6 | 0.5 | scripted repair sequences |

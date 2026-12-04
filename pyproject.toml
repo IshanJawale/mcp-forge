@@ -33,7 +33,10 @@ packages = ["simapp", "agentos", "appforge"]
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-q"
-markers = ["llm: opt-in integration tests that require a local model server"]
+markers = [
+    "llm: opt-in integration tests that require a local model server",
+    "docker: opt-in integration tests that need Docker and the compose services (AGENTOS_RUN_DOCKER=1)",
+]
 
 [tool.ruff]
 line-length = 110

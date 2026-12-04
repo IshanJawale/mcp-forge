@@ -85,7 +85,7 @@ Agentic systems are capped by the tools developers have already built. They fail
 
 | Concept | Role in AgentOS | Evidence it matters |
 |---|---|---|
-| **MCP** | Every tool the agent builds is a standard FastMCP server, called through a real MCP client | The generated tools work in any MCP client |
+| **MCP** | Every tool the agent builds is a standard MCP server (SDK 2.x `MCPServer`, formerly FastMCP), called through a real MCP client | The generated tools work in any MCP client |
 | **Multi-agent systems** | Lead agent plus subagents it starts itself (researcher, builder, test writer, debugger), run in parallel | RQ3: subagents on vs off |
 | **RAG** | Documentation as the knowledge base; hybrid retrieval; a corrections memory the agent writes to | Ablation: retrieval vs dumping docs into context; with vs without corrections |
 | **Decision LLM** | Local controller for phase changes, starting subagents, repair vs rebuild, stopping | RQ4: LLM vs rules; decision accuracy |
@@ -143,7 +143,7 @@ The verifier is **hidden from the agent** by default. The agent must check its o
  │  sim network (internal, no internet)      ▼ ▼                                           │
  │  ┌────────────────────┐   ┌────────────────────┐   ┌──────────────────────────────┐     │
  │  │ simapp-live        │   │ simapp-staging     │   │ tool sandbox containers      │     │
- │  │ spec runtime + DB  │   │ fresh clone / test │◄──│ generated FastMCP servers    │     │
+ │  │ spec runtime + DB  │   │ fresh clone / test │◄──│ generated MCP servers        │     │
  │  └─────────┬──────────┘   └────────────────────┘   └──────────────────────────────┘     │
  │            │ admin port (ctrl network only)                                              │
  │  ┌─────────▼──────────┐                                                                  │
@@ -473,14 +473,14 @@ class ToolSpec(BaseModel):
 ```
 
 ### 13.3 Templates: structure only, no trap logic
-The template supplies the FastMCP boilerplate, an `httpx` client built from env vars (base URL, API key), an error envelope and logging. **The agent must write auth, pagination, retries, idempotency and filtering itself.** Otherwise the traps would be trivial. Slots:
+The template supplies the MCP server boilerplate (MCP Python SDK 2.x, pinned in `docker/sandbox-requirements.txt`), an `httpx` client built from env vars (base URL, API key), an error envelope and logging. **The agent must write auth, pagination, retries, idempotency and filtering itself.** Otherwise the traps would be trivial. Slots:
 `imports_extra` (from an allowlist) · `helpers` · `auth_logic` · `request_logic` · `tool_body`
 
 ```python
 # server.py (rendered)
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer   # SDK 2.x name for FastMCP
 import httpx, os, time
-mcp = FastMCP("{{ server_name }}")
+mcp = MCPServer("{{ server_name }}")
 BASE = os.environ["APP_BASE_URL"]; KEY = os.environ["APP_API_KEY"]
 {{ helpers }}
 {{ auth_logic }}
@@ -489,7 +489,7 @@ def {{ tool_name }}({{ signature }}) -> dict:
     """{{ description }}"""
 {{ tool_body | indent(4) }}
 if __name__ == "__main__":
-    mcp.run()
+    mcp.run(transport="streamable-http")   # inside sim_<sid> only (§14.2)
 ```
 
 Small models write code best **one slot at a time** (`write_code {slot, content}`). The harness renders and re-checks after each slot.
@@ -526,7 +526,7 @@ Every trial starts from images pinned by digest, plus its config and seed. Every
 
 | Layer | Per trial | Writable state | Clean start verified by |
 |---|---|---|---|
-| App environment | new `simapp-live` + `simapp-staging` containers on new `sim_/ctrl_<sid>` networks; ShopSim starts in ≈1 s (0.8 s to build the seeded DB, 0.2 s for the app) | in-memory DB only | snapshot hash equals the expected hash for (app, seed, version), and all `/admin/stats` counters are 0, **before** the agent launches |
+| App environment | new `simapp-live` + `simapp-staging` containers on new `sim_/ctrl_<sid>` networks; ShopSim starts in ≈1 s (0.8 s to build the seeded DB, 0.2 s for the app) | in-memory DB only | `SimEnv.clean_start()`: snapshot hash equals the expected hash for (app, seed), and all `/admin/stats` counters are 0, **before** the agent launches. `/health` probes are not counted, so Docker healthchecks never move the simulated clock |
 | Agent environment | new harness container; read-only image with code, prompts and the prebuilt docs index; no `hidden/` | `/work` on tmpfs: registry, corrections, generated code | the harness emits `env.agent_ready` with an empty registry and empty corrections |
 | Tool sandboxes | one container per test run or tool call, started by the Sandbox Broker (§14.2) | `/tmp` on tmpfs | removed after use; leak check at teardown |
 | Model servers | shared and long-lived | none: stateless across requests (the prompt cache only affects speed) | server build, model checksum and slot settings recorded per run |
@@ -549,7 +549,7 @@ docker run --rm --network sim_<sid> \               # internal network: the app'
   --cap-drop ALL --security-opt no-new-privileges --user 10001:10001 \
   -e APP_BASE_URL=http://simapp-staging:8000 -e APP_API_KEY=<fake key> \
   -v tool_<sid>_<tool>_<version>:/tool:ro \
-  agentos-sandbox:py311@sha256:<digest>  python /tool/server.py   # FastMCP, streamable HTTP on :8080
+  agentos-sandbox:py311@sha256:<digest>  python /tool/server.py   # MCPServer, streamable HTTP on :8080
 ```
 - **MCP transport:** streamable HTTP inside `sim_<sid>`. The tool listens only on the internal network, and there is no stdio relay through the broker.
 - Per-call timeout 20 s; per test-suite timeout 120 s.
@@ -868,7 +868,7 @@ About 6–7 minutes, everything offline on one laptop, 0.8B model, driven entire
 |---|---|---|
 | Language / env | Python 3.11+, `uv` | ecosystem; reproducible lockfile |
 | Schemas | Pydantic v2 | action union, specs, results; JSON Schema for grammars |
-| MCP | official MCP Python SDK (FastMCP servers, `ClientSession` over streamable HTTP inside the sandbox network) | standard protocol |
+| MCP | official MCP Python SDK (SDK 2.x `MCPServer` servers, `ClientSession` over streamable HTTP inside the sandbox network) | standard protocol |
 | Agent harness | **our own** (asyncio) | the core contribution; full control over context and decoding |
 | Local inference | llama.cpp `llama-server` (GGUF; JSON-schema grammars; parallel slots); CUDA 12.8+ build for the RTX 5060 | runs offline on a laptop; constrained decoding |
 | Fake app runtime | FastAPI + in-memory SQLite (stdlib `sqlite3`) + Faker | ShopSim hand-built; AppForge spec-driven; deterministic |

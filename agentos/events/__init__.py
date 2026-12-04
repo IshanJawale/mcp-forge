@@ -19,6 +19,7 @@ EventType = Literal[
     "tool.tests_written", "tool.static_check", "tool.test_run", "tool.diagnosis", "tool.repair",
     "tool.registered", "tool.called", "tool.result", "doc.correction_accepted",
     "app.version_changed", "run.submitted", "run.gave_up", "verifier.result", "budget.warning",
+    "env.reset", "env.app_ready",  # control plane (SimEnv / Env Manager, PLAN §14.1, §17.1)
 ]
 
 

@@ -11,6 +11,16 @@ def test_openapi_and_docs_are_disabled(app):
     assert client.get("/docs").status_code == 404
 
 
+def test_health_checks_do_not_advance_the_simulated_clock(app):
+    """Docker probes /health every 10 s; counting them would tie sim time to wall time (PLAN §14.3)."""
+    state, client = app
+    for _ in range(5):
+        assert client.get("/health").status_code == 200
+    assert state.request_seq == 0 and state.stats["requests"] == 0
+    client.get("/")
+    assert state.request_seq == 1
+
+
 def test_auth_required_and_error_envelope(app):
     _, client = app
     r = client.get("/v1/customers")

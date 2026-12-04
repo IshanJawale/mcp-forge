@@ -1,0 +1,5 @@
+# Sandbox runtime for generated MCP tools (PLAN §14.2). Lock with:
+#   uv pip compile docker/sandbox-requirements.in -o docker/sandbox-requirements.txt \n#     --python-version 3.11 --python-platform x86_64-manylinux_2_28 --generate-hashes
+mcp==2.3.0
+httpx==0.29.0
+pydantic==2.14.4
