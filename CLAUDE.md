@@ -4,7 +4,7 @@ AgentOS (AIP-2 project) studies whether **small local models (~0.8B) can learn a
 
 - **[PLAN.md](PLAN.md)** is the source of truth for architecture, schemas, experiments and roadmap. Read the relevant section first, and update it in the same change when the design moves.
 - **[AGENT.md](AGENT.md)** covers the action schema, lead agent, subagent archetypes, controller and naive baseline. Read it before touching agent behaviour or prompts.
-- **[TEAM.md](TEAM.md)** gives ownership: Ishan = Tool Factory and environment (builder, sandbox, RAG, AppForge, runner); Soham = agent brain and demo surface (LLM, harness, subagents, controller, API, dashboard). Shared contracts live in `agentos/schemas/`. All changes go through PRs that either person may merge without approval once tests pass; changes to shared contracts must update the fakes and be flagged to the other person. Build against the other track's fakes, never its half-finished code.
+- **[TEAM.md](TEAM.md)** gives ownership: Ishan = Tool Factory and environment (builder, sandbox, RAG, AppForge, runner, plus all GPU work: model serving, 7–9B runs, recordings, grid, demo); Soham = agent brain and demo surface (`LLMClient`, harness, subagents, controller, static checks, registry, API, dashboard). Shared contracts live in `agentos/schemas/`. All changes go through PRs that either person may merge without approval once tests pass; changes to shared contracts must update the fakes and be flagged to the other person. Build against the other track's fakes, never its half-finished code.
 
 ## Priorities
 1. End-to-end on ShopSim first (PLAN §22 MVP), then AppForge, the grid and polish.
@@ -63,7 +63,8 @@ cd dashboard && npm install && npm run dev
 ```
 
 ## Environment
-- One Windows laptop runs everything, demo and full grid (PLAN §15.1): Core Ultra 7 255HX, 32 GB RAM, RTX 5060 Laptop 8 GB (Blackwell: llama.cpp needs CUDA ≥12.8). Docker Desktop + WSL2 with GPU support.
+- **Two dev machines (TEAM.md, Machines).** Ishan's Windows laptop runs everything, demo and full grid (PLAN §15.1): Core Ultra 7 255HX, 32 GB RAM, RTX 5060 Laptop 8 GB (Blackwell: llama.cpp needs CUDA ≥12.8), Docker Desktop + WSL2 with GPU support.
+- Soham's Intel MacBook has **no NVIDIA GPU**: CPU-only development against fakes and recorded replies (0.8B / 1B on CPU for smoke tests only). **Never assign GPU, CUDA, 7–9B, grid or timing work to Soham**; it belongs to Ishan or runs on Ishan's laptop.
 - C: is nearly full. Keep the Docker Desktop disk image, `UV_CACHE_DIR`, `HF_HOME` and GGUF files on D:.
 - The Plaksha HPC has no container runtime. It is only an optional fallback for serving the large model (Slurm jobs, never the login node).
 - Model checkpoints, quantisation, checksums and sampling params live only in `config/models.yaml`.
