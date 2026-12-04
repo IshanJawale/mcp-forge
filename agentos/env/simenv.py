@@ -103,6 +103,11 @@ class SimEnv:
         self._bus = bus
         self._baseline: Snapshot | None = None
 
+    @property
+    def public_url(self) -> str:
+        """Origin of the public API (what the agent side may reach; never the admin URL)."""
+        return str(self._public.base_url).rstrip("/")
+
     @classmethod
     def local(cls, role: Literal["live", "staging"] = "live", **kwargs: Any) -> SimEnv:
         """The docker-compose dev services on 127.0.0.1 (ports overridable as in docker-compose.yml)."""
