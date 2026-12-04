@@ -4,6 +4,7 @@ AgentOS (AIP-2 project) studies whether **small local models (~0.8B) can learn a
 
 - **[PLAN.md](PLAN.md)** is the source of truth for architecture, schemas, experiments and roadmap. Read the relevant section first, and update it in the same change when the design moves.
 - **[AGENT.md](AGENT.md)** covers the action schema, lead agent, subagent archetypes, controller and naive baseline. Read it before touching agent behaviour or prompts.
+- **[TEAM.md](TEAM.md)** gives ownership: Ishan = Tool Factory and environment (builder, sandbox, RAG, AppForge, runner); Soham = agent brain and demo surface (LLM, harness, subagents, controller, API, dashboard). Shared contracts live in `agentos/schemas/` and need review from both people. Build against the other track's fakes, never its half-finished code.
 
 ## Priorities
 1. End-to-end on ShopSim first (PLAN §22 MVP), then AppForge, the grid and polish.

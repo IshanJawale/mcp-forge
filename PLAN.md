@@ -776,11 +776,11 @@ Twelve weeks; adjust to the term calendar. The order matters more than the dates
 | **6 Dashboard + replay** | 7–10 (in parallel) | Tool Studio, Agent Tree, App State, Docs panel, Timeline, operator controls, replay | rehearsal demo runs end to end from the dashboard |
 | **7 Experiments + write-up** | 10–12 | grid runs (HPC for 7–9B), ablations, decision labelling, analysis, report, demo rehearsal, backup video | all §18.3 metrics with CIs; demo rehearsed ≥5 times |
 
-**Suggested split for 4 people:**
-1. SimApp + AppForge + verifier
-2. Harness + controller + subagents
-3. Tool Builder + sandbox + RAG
-4. Serving + dashboard + experiments
+**Team split (2 people), detailed in [TEAM.md](TEAM.md):**
+1. **Ishan: Tool Factory and environment.** SimApp (done), Tool Builder, sandbox + MCP client, registry, docs RAG + corrections memory, AppForge, experiment runner.
+2. **Soham: Agent brain and demo surface.** LLM serving + `LLMClient`, harness core, subagents, controller (rules + Decision LLM), naive baseline, events/API/replay, dashboard.
+
+Week 1 is joint: shared contracts (`agentos/schemas/`, `LLMClient`, `DocsIndex`, `Workbench`, `SimEnv`) plus fakes, so that both tracks can build in parallel. Integration milestones M0–M5 are in TEAM.md.
 
 Tests for every component start in week 1.
 
