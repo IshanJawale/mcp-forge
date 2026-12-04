@@ -432,7 +432,7 @@ Hand-written rules for the same decision points. Examples: start research subage
 
 ### 12.1 Index
 - **Corpus:** the app's markdown docs (10–40 pages). They're chunked by heading (≤400 tokens), with metadata `{app, version, page, heading, entity, kind: endpoint|concept|convention|changelog}`.
-- **Retrieval:** hybrid **BM25 + small local embedder** (e.g. `bge-small-en`), with reciprocal rank fusion and top-k=4. The corpus is tiny, so an in-memory index (numpy / FAISS) is enough and no vector-DB service is needed.
+- **Retrieval:** hybrid **BM25 + small local embedder** (`BAAI/bge-small-en-v1.5` via fastembed: ONNX on CPU, no PyTorch, so it runs the same on both dev machines and in the harness container), with reciprocal rank fusion (k=60, top-20 candidates per retriever) and top-k=4. BM25 tokens keep snake_case identifiers and also split them (`min_delay_days` → `min`, `delay`, `days`). The corpus is tiny (~160 chunks), so everything is in memory (numpy) and no vector-DB service is needed. Chunk vectors are cached in `data/cache/embeddings/` keyed by model + corpus hash (cold build ~45 s, warm ~0.2 s). Implemented in `agentos/rag/hybrid.py` (`HybridDocs`).
 - **Query help:** before searching, the harness expands queries with entity and field names already found in `ResearchNotes`.
 
 ### 12.2 Corrections memory (doc drift)
@@ -874,7 +874,7 @@ About 6–7 minutes, everything offline on one laptop, 0.8B model, driven entire
 | Local inference | llama.cpp `llama-server` (GGUF; JSON-schema grammars; parallel slots); CUDA 12.8+ build for the RTX 5060 | runs offline on a laptop; constrained decoding |
 | Fake app runtime | FastAPI + in-memory SQLite (stdlib `sqlite3`) + Faker | ShopSim hand-built; AppForge spec-driven; deterministic |
 | Docs rendering | Jinja2 → markdown | AppForge |
-| Retrieval | `rank-bm25` + `sentence-transformers` (bge-small) + numpy/FAISS | small corpus, no extra service |
+| Retrieval | `rank-bm25` + `fastembed` (bge-small, ONNX) + numpy | small corpus, no extra service, no PyTorch |
 | Sandbox | Docker (compose; internal network); Docker SDK for Python | isolation and reproducibility |
 | Static checks | ruff, bandit, custom AST checker | generated-code safety |
 | Registry / events | SQLite + JSONL | simple, replayable |
