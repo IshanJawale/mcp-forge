@@ -57,15 +57,15 @@ implementation of each, then build against the fakes until we integrate.
 | I3 | Corrections memory: evidence check, priority retrieval, per-version store | §12.2 | 0.5 | unit tests with recorded probe events |
 | I4 | Template `server.py.j2` + slot rendering + per-slot re-check | §13.3 | 0.75 | render the known-good tools |
 | I5 | Static checks: ruff, AST import allowlist, banned calls, bandit | §13.5 | 0.5 | good and bad code fixtures |
-| I6 | Sandbox runner (Docker SDK, security profile, timeouts) + MCP stdio client | §14.1 | 1.5 | run a hand-written FastMCP tool against staging |
+| I6 | Sandbox Broker (control plane: fixed profile, bundle volumes, staging reset, timeouts) + MCP client over streamable HTTP | §14.2 | 1.5 | a hand-written FastMCP tool runs against staging through the broker; the harness has no Docker access |
 | I7 | Tests-as-data runner + built-in harness tests (schema, fuzz, idempotency) + failure normalisation | §13.4 | 1.25 | the hidden reference tools must pass, and broken variants must fail |
 | I8 | Registry (SQLite): versions, provenance, lifecycle, diffs | §13.7 | 0.5 | unit tests |
 | I9 | Repair mechanics: frozen tests/spec, slot patching, version bumps, attempt history | §13.6 | 0.5 | scripted repair sequences |
 | I10 | Prompts for the `builder`, `test_writer` and `debugger` archetypes | AGENT.md §4 | 0.5 | recorded 0.8B and 7–9B outputs |
 | I11 | Reference tool set for "tool validity" (hidden) | §18.3 | 0.5 | they pass the verifier |
 | I12 | AppForge: name/convention/trap sampling, data gen, docs render, objectives, solvability check, dev/test seeds | §8 | 3.0 | solvability check on 30+ seeds |
-| I13 | Experiment runner: grid configs, budgets, Slurm jobs on the HPC, aggregation. Reuses the Env Manager headless | §18 | 1.0 | dry run with `FakeLLM` |
-| I14 | **Env Manager**: per-session networks (`sim/agent/ctrl_<sid>`), app + harness containers, socket proxy for sandboxes, harness image without `hidden/`, session lifecycle, isolation integration tests | §17.2 | 1.0 | Docker integration tests: harness can't reach admin, DB or internet; sessions can't see each other |
+| I13 | Experiment runner: grid configs, budgets, laptop scheduling (0.8B in parallel, 7–9B sequential), resumable overnight batches, aggregation. Reuses the Env Manager headless | §18 | 1.0 | dry run with `FakeLLM` |
+| I14 | **Env Manager**: per-session networks (`sim/agent/ctrl_<sid>`), app + harness containers, a fresh environment per trial (clean-start fingerprint, leak check, opt-in carry-over), harness image without `hidden/`, session lifecycle, isolation integration tests | §14.1, §17.2 | 1.0 | Docker integration tests (§14.4): harness can't reach admin, DB or internet; sessions can't see each other |
 | | **Total** | | **≈ 12** | |
 
 Stretch (whoever is ahead): ClinicSim via AppForge, the self-healing and reuse task sets.
@@ -75,7 +75,7 @@ Stretch (whoever is ahead): ClinicSim via AppForge, the self-healing and reuse t
 | # | Work | PLAN § | Est. (wk) | How it's tested without Ishan's parts |
 |---|---|---|---|---|
 | S1 | Event bus + JSONL sink + event schemas | §16.1–16.2 | 0.5 | unit tests |
-| S2 | LLM serving (llama.cpp in compose, HPC vLLM recipe) + `LLMClient` (grammar, accounting, response log, local-only URL guard) | §15 | 1.0 | live `@pytest.mark.llm` test + recorded replies |
+| S2 | LLM serving (llama.cpp CUDA 12.8+ image for the RTX 5060; small/large VRAM profiles in compose) + `LLMClient` (grammar, accounting, response log, local-only URL guard) | §15 | 1.0 | live `@pytest.mark.llm` test + recorded replies |
 | S3 | Action union + per-phase schemas + grammar compile check for the 0.8B model | §9.2, AGENT.md §2 | 0.5 | grammar compiles; 0.8B output parses |
 | S4 | Agent loop, phase state machine, dispatch | §9.1, §9.3 | 1.0 | `FakeLLM` + `FakeWorkbench` + `FakeDocs` |
 | S5 | Context manager (slot budgets) + observation normalisation | §9.4 | 1.0 | budget tests, golden contexts |
@@ -107,7 +107,7 @@ At each milestone, swap the fakes for the real parts. Whoever's part breaks inte
 
 | Work | Ishan | Soham |
 |---|---|---|
-| Grid runs (HPC 7–9B, laptop 0.8B) | runs the runner, watches jobs | fixes harness issues found in runs |
+| Grid runs (all on the laptop; 7–9B overnight) | runs the runner, watches jobs | fixes harness issues found in runs |
 | **Decision labelling** (PLAN §11.3 needs two independent labellers) | labels ~200 decision points blind | labels the same ~200 blind |
 | Analysis | success/trap/tool-validity tables, AppForge results | controller accuracy, subagent speedup, ablation table |
 | Report | Methods: SimApp, AppForge, Tool Builder, RAG | Methods: harness, subagents, controller. Plus the demo section |
