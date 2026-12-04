@@ -28,11 +28,11 @@ implementation of each, then build against the fakes until we integrate.
 |---|---|---|---|
 | Action union (all actions, per-phase subsets) | `agentos/schemas/actions.py` | Soham | n/a |
 | Event envelope + event types, `EventBus.emit()` | `agentos/events/` | Soham | in-memory bus (list) |
-| `ToolSpec`, `TestCase`/`Expectation`, `TestReport`, `Diagnosis` | `agentos/schemas/tools.py` | Ishan | n/a |
+| `ToolSpec`, `TestCase`/`Expectation`, `TestReport`, `Diagnosis` | `agentos/schemas/tools.py` | Ishan | n/a ✅ |
 | Subagent results: `ResearchNotes`, `CodeDraft`, `TestSuite` | `agentos/schemas/results.py` | Soham | n/a |
 | `LLMClient.complete(messages, json_schema) -> LLMResult` | `agentos/llm/` | Soham | `FakeLLM` (scripted replies) |
-| `DocsIndex.search(query, k) -> list[Chunk]`, `read(page)` | `agentos/rag/` | Ishan | `FakeDocs` (keyword grep over `simapp/docs`) |
-| `Workbench`: `write_spec`, `write_slot`, `write_tests`, `run_tests -> TestReport`, `register`, `call_tool` | `agentos/builder/` | Ishan | `FakeWorkbench` (scripted reports) |
+| `DocsIndex.search(query, k) -> list[Chunk]`, `read(chunk_id)`, `propose_correction(...)` | `agentos/rag/` | Ishan | `FakeDocs` (real heading chunker + keyword ranking) ✅ |
+| `Workbench`: `write_spec`, `write_slot`, `write_tests`, `run_tests -> TestReport`, `register`, `call_tool` | `agentos/builder/` | Ishan | `FakeWorkbench` (scripted reports, same rules as the real one via `ToolLedger`) ✅ |
 | `SimEnv`: `reset`, `snapshot`, `set_version`, `probe_get`, `verify` | `agentos/env/` | Ishan | thin wrapper over the admin API (already exists) |
 | *By week 5:* `EnvManager`: `launch_app`, `launch_agent`, `status`, `logs`, `set_version`, `teardown` | `agentos/env/manager.py` | Ishan | `FakeEnvManager` (instant "ready", canned logs), so the Control API and launch screen can be built first |
 

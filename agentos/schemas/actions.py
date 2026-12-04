@@ -1,0 +1,205 @@
+"""Model actions, phase validation, and JSON Schemas (AGENT.md §2)."""
+
+from __future__ import annotations
+
+from enum import StrEnum
+from functools import lru_cache, reduce
+from operator import or_
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
+
+from agentos.schemas.tools import SlotName, TestCase, ToolSpec
+
+Archetype = Literal["researcher", "builder", "test_writer", "debugger"]
+PUBLIC_RESOURCE_PATTERN = r"^/[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$"
+
+
+class Phase(StrEnum):
+    RESEARCH = "RESEARCH"
+    SPEC = "SPEC"
+    BUILD = "BUILD"
+    TEST = "TEST"
+    REPAIR = "REPAIR"
+    REGISTER = "REGISTER"
+    EXECUTE = "EXECUTE"
+    SELF_CHECK = "SELF_CHECK"
+    SUBMIT = "SUBMIT"
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class SearchDocs(_Strict):
+    type: Literal["search_docs"]
+    query: str
+    k: int = Field(default=4, ge=1)
+
+
+class ReadDoc(_Strict):
+    type: Literal["read_doc"]
+    chunk_id: str
+
+
+class ApiProbe(_Strict):
+    type: Literal["api_probe"]
+    path: str = Field(pattern=PUBLIC_RESOURCE_PATTERN, description="Resource path only, without the query string")
+    params: dict[str, str] = Field(default_factory=dict, description="Query filters with string values")
+
+
+class Note(_Strict):
+    type: Literal["note"]
+    text: str
+    sources: list[str]
+
+    @field_validator("text")
+    @classmethod
+    def limit_note(cls, value: str) -> str:
+        return _word_limit(value, 60)
+
+
+class StartSelfCheck(_Strict):
+    type: Literal["start_self_check"]
+
+
+class WriteSpec(_Strict):
+    type: Literal["write_spec"]
+    spec: ToolSpec
+
+
+class WriteCode(_Strict):
+    type: Literal["write_code"]
+    tool: str
+    slot: SlotName
+    content: str
+
+
+class WriteTests(_Strict):
+    type: Literal["write_tests"]
+    tool: str
+    cases: list[TestCase]
+
+
+class RunTests(_Strict):
+    type: Literal["run_tests"]
+    tool: str
+
+
+class RegisterTool(_Strict):
+    type: Literal["register_tool"]
+    tool: str
+
+
+class CallTool(_Strict):
+    type: Literal["call_tool"]
+    tool: str
+    args: dict[str, object]
+
+
+class SubagentTask(_Strict):
+    archetype: Archetype
+    scope: str = Field(min_length=1)
+    brief: str
+    budget_steps: int = Field(default=20, ge=1, le=25)
+
+    @field_validator("brief")
+    @classmethod
+    def limit_brief(cls, value: str) -> str:
+        return _word_limit(value, 80)
+
+
+class SpawnSubagents(_Strict):
+    type: Literal["spawn_subagents"]
+    tasks: list[SubagentTask] = Field(min_length=1, max_length=3)
+
+
+class DebuggerTask(SubagentTask):
+    archetype: Literal["debugger"]
+
+
+class SpawnDebugger(_Strict):
+    type: Literal["spawn_subagents"]
+    tasks: list[DebuggerTask] = Field(min_length=1, max_length=1)
+
+
+class WaitSubagents(_Strict):
+    type: Literal["wait_subagents"]
+    ids: list[str] = Field(min_length=1, max_length=3)
+
+
+class ProposeDocCorrection(_Strict):
+    type: Literal["propose_doc_correction"]
+    chunk_id: str
+    claim: str
+    observed: str
+    evidence: list[str] = Field(min_length=1)
+
+
+class Submit(_Strict):
+    type: Literal["submit"]
+    summary: str
+    self_check: str = Field(min_length=1)
+    answer_json: str | None = None
+
+
+class GiveUp(_Strict):
+    type: Literal["give_up"]
+    reason: str = Field(min_length=1)
+
+    @field_validator("reason")
+    @classmethod
+    def limit_reason(cls, value: str) -> str:
+        return _word_limit(value, 40)
+
+
+def _word_limit(value: str, limit: int) -> str:
+    if len(value.split()) > limit:
+        raise ValueError(f"Use at most {limit} words")
+    return value
+
+
+Action = Annotated[
+    SearchDocs | ReadDoc | ApiProbe | Note | StartSelfCheck | WriteSpec | WriteCode | WriteTests | RunTests
+    | RegisterTool | CallTool | SpawnSubagents | WaitSubagents | ProposeDocCorrection | Submit | GiveUp,
+    Field(discriminator="type"),
+]
+
+_PHASE_MODELS: dict[Phase, tuple[type[BaseModel], ...]] = {
+    Phase.RESEARCH: (SearchDocs, ReadDoc, ApiProbe, Note, SpawnSubagents, WaitSubagents, ProposeDocCorrection),
+    Phase.SPEC: (SearchDocs, ReadDoc, Note, WriteSpec),
+    Phase.BUILD: (WriteCode, WriteTests, ReadDoc, Note, SpawnSubagents, WaitSubagents),
+    Phase.TEST: (RunTests, Note, ReadDoc),
+    Phase.REPAIR: (SearchDocs, ReadDoc, ApiProbe, WriteCode, Note, SpawnDebugger, WaitSubagents, ProposeDocCorrection),
+    Phase.REGISTER: (RegisterTool,),
+    Phase.EXECUTE: (CallTool, Note),
+    Phase.SELF_CHECK: (ApiProbe, Note),
+    Phase.SUBMIT: (Submit, GiveUp),
+}
+
+_READ_ONLY_MODELS: dict[Phase, tuple[type[BaseModel], ...]] = {
+    Phase.RESEARCH: (SearchDocs, ReadDoc, ApiProbe, Note, StartSelfCheck),
+    Phase.SELF_CHECK: (ApiProbe, Note),
+    Phase.SUBMIT: (Submit, GiveUp),
+}
+
+
+@lru_cache
+def _action_adapter(phase: Phase, allow_give_up: bool, read_only: bool) -> TypeAdapter:
+    models = (_READ_ONLY_MODELS if read_only else _PHASE_MODELS)[phase]
+    if allow_give_up and GiveUp not in models:
+        models += (GiveUp,)
+    action_union = reduce(or_, models)
+    if len(models) > 1:
+        return TypeAdapter(Annotated[action_union, Field(discriminator="type")])
+    return TypeAdapter(action_union)
+
+
+def action_schema(phase: Phase, *, allow_give_up: bool = False, read_only: bool = False) -> dict:
+    return _action_adapter(phase, allow_give_up, read_only).json_schema()
+
+
+def parse_action(
+    raw: str, phase: Phase, *, allow_give_up: bool = False, read_only: bool = False
+) -> Action | SpawnDebugger:
+    return _action_adapter(phase, allow_give_up, read_only).validate_json(raw)

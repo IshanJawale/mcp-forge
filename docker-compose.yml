@@ -1,5 +1,4 @@
-# AgentOS dev environment (PLAN §6, §13). Only the SimApp services exist so far; llm-builder,
-# llm-decider, api and sandbox services are added as those components are built.
+# AgentOS dev environment (PLAN §6, §13, §15). Use the `inference` profile for the local models.
 # For the demo and the experiments, the Env Manager (PLAN §17.2) creates the same isolation per
 # session (sim_/agent_/ctrl_<sid> networks) through the Docker SDK; this file is for development.
 #
@@ -17,6 +16,11 @@ x-simapp: &simapp
   environment:
     SIMAPP_ADMIN_TOKEN: ${SIMAPP_ADMIN_TOKEN:-admin-dev-token}
   restart: unless-stopped
+
+x-llama: &llama
+  image: ${AGENTOS_LLAMA_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:e386dd5d4767f6494e321f8c8091264c38521ba8f13077c701b3e1c9623a5e60}
+  profiles: [inference]
+  networks: [ctrl]
 
 services:
   simapp-live:
@@ -42,6 +46,33 @@ services:
     ports:
       - "127.0.0.1:${SIMAPP_STAGING_PORT:-8001}:8000"
       - "127.0.0.1:${SIMAPP_STAGING_ADMIN_PORT:-9001}:9000"
+
+  llm-builder:
+    <<: *llama
+    volumes:
+      - type: bind
+        source: ./data/models/builder-small.gguf
+        target: /models/model.gguf
+        read_only: true
+        bind:
+          create_host_path: false
+    command: ["--model", "/models/model.gguf", "--alias", "llm-builder",
+              "--host", "0.0.0.0", "--port", "8080", "--ctx-size", "8192", "--parallel", "1",
+              "--reasoning", "off"]
+    ports: ["127.0.0.1:8080:8080"]
+
+  llm-decider:
+    <<: *llama
+    volumes:
+      - type: bind
+        source: ./data/models/decider.gguf
+        target: /models/model.gguf
+        read_only: true
+        bind:
+          create_host_path: false
+    command: ["--model", "/models/model.gguf", "--alias", "llm-decider",
+              "--host", "0.0.0.0", "--port", "8080", "--ctx-size", "8192", "--parallel", "1"]
+    ports: ["127.0.0.1:8081:8080"]
 
 networks:
   agentos_sim:
