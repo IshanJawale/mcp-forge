@@ -14,12 +14,12 @@ AgentOS (AIP-2 project) studies whether **small local models (~0.8B) can learn a
 
 ## Status
 - **Built:** `simapp/` (ShopSim app, admin API, CLI, verifier utils, 32-page docs, 8 objectives), `hidden/shopsim/` (verifiers, reference client + solutions, doc drift list), `tests/simapp/`, `docker/simapp.Dockerfile`, `docker-compose.yml` (SimApp + `inference` profile).
-- **Built in `agentos/`:** contracts + fakes (`schemas/tools.py`, `builder/`, `rag/`), `env/` SimEnv (reset, snapshot, version, GET probe, clean-start check, injected verifier), `docker/sandbox.Dockerfile` (locked deps), and Soham's `llm/`, `events/`, `schemas/actions.py`, read-only harness.
+- **Built in `agentos/`:** contracts + fakes (`schemas/tools.py`, `builder/`, `rag/`), `rag/hybrid.py` HybridDocs (BM25 + bge-small + RRF, the real docs index; `--docs hybrid` is the CLI default), `env/` SimEnv (reset, snapshot, version, GET probe, clean-start check, injected verifier), `docker/sandbox.Dockerfile` (locked deps), and Soham's `llm/`, `events/`, `schemas/actions.py`, read-only harness.
 - **Planned:** the rest of `agentos/`, `appforge/`, `templates/`, `config/`, `experiments/`, `dashboard/`.
 - See `simapp/README.md` before changing ShopSim. Never "fix" the intentional doc drift.
 
 ## Stack
-Python 3.11+, `uv`, Pydantic v2, official MCP Python SDK 2.x (`MCPServer`, formerly FastMCP; streamable HTTP inside the sandbox network), our own asyncio harness (no LangGraph/LangChain), llama.cpp `llama-server` (GGUF, JSON-schema grammars, parallel slots, CUDA 12.8+ build), FastAPI + SQLite (SimApp, API), rank-bm25 + sentence-transformers, Docker Compose, Next.js dashboard, pytest, ruff, bandit.
+Python 3.11+, `uv`, Pydantic v2, official MCP Python SDK 2.x (`MCPServer`, formerly FastMCP; streamable HTTP inside the sandbox network), our own asyncio harness (no LangGraph/LangChain), llama.cpp `llama-server` (GGUF, JSON-schema grammars, parallel slots, CUDA 12.8+ build), FastAPI + SQLite (SimApp, API), rank-bm25 + fastembed (bge-small, ONNX), Docker Compose, Next.js dashboard, pytest, ruff, bandit.
 
 ## Repo map (planned)
 ```

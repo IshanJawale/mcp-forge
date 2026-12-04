@@ -16,7 +16,7 @@ from agentos.events import EventBus, JsonlSink
 from agentos.harness.readonly import AnswerObjective, ReadOnlyHarness
 from agentos.harness.shop_probe import ShopProbe
 from agentos.llm import LLMClient, ModelsConfig
-from agentos.rag.fake import FakeDocs
+from agentos.rag import FakeDocs, HybridDocs
 from simapp.config import SimAppConfig
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -53,7 +53,8 @@ async def _run(args: argparse.Namespace) -> int:
     llm = LLMClient(config, args.model, events=events)
     async with httpx.AsyncClient(base_url=args.app_url, trust_env=False, timeout=10) as http:
         probe = ShopProbe(http, SimAppConfig(version=args.version))
-        outcome = await ReadOnlyHarness(llm, FakeDocs(), probe, events).run(objective)
+        docs = HybridDocs() if args.docs == "hybrid" else FakeDocs()
+        outcome = await ReadOnlyHarness(llm, docs, probe, events).run(objective)
     print(json.dumps({
         "objective": objective.id,
         "status": outcome.status,
@@ -74,6 +75,8 @@ def main() -> int:
     run.add_argument("--version", choices=["v1", "v2"], default="v1")
     run.add_argument("--models", type=Path, default=ROOT / "config/models.yaml")
     run.add_argument("--model", default="builder-small")
+    run.add_argument("--docs", choices=["hybrid", "fake"], default="hybrid",
+                     help="hybrid = BM25 + bge-small + RRF (PLAN §12.1); fake = keyword overlap")
     run.add_argument("--log-dir", type=Path, default=Path("data/runs"))
     args = parser.parse_args()
     try:
