@@ -17,6 +17,16 @@ x-simapp: &simapp
     SIMAPP_ADMIN_TOKEN: ${SIMAPP_ADMIN_TOKEN:-admin-dev-token}
   restart: unless-stopped
 
+x-factorysim: &factorysim
+  build:
+    context: .
+    dockerfile: docker/factorysim.Dockerfile
+  image: agentos/factorysim:dev
+  environment:
+    SIMAPP_ADMIN_TOKEN: ${SIMAPP_ADMIN_TOKEN:-admin-dev-token}
+  profiles: [factorysim]
+  restart: unless-stopped
+
 x-llama: &llama
   image: ${AGENTOS_LLAMA_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:e386dd5d4767f6494e321f8c8091264c38521ba8f13077c701b3e1c9623a5e60}
   profiles: [inference]
@@ -46,6 +56,30 @@ services:
     ports:
       - "127.0.0.1:${SIMAPP_STAGING_PORT:-8001}:8000"
       - "127.0.0.1:${SIMAPP_STAGING_ADMIN_PORT:-9001}:9000"
+
+  factorysim-live:
+    <<: *factorysim
+    command: ["serve", "--host", "0.0.0.0", "--admin-host", "factorysim-live-admin",
+              "--role", "live", "--seed", "${FACTORYSIM_SEED:-42}", "--version", "${FACTORYSIM_VERSION:-v1}"]
+    networks:
+      agentos_sim: {}
+      ctrl:
+        aliases: [factorysim-live-admin]
+    ports:
+      - "127.0.0.1:${FACTORYSIM_LIVE_PORT:-8100}:8000"         # public API (dev convenience)
+      - "127.0.0.1:${FACTORYSIM_LIVE_ADMIN_PORT:-9100}:9000"   # admin API (host only)
+
+  factorysim-staging:
+    <<: *factorysim
+    command: ["serve", "--host", "0.0.0.0", "--admin-host", "factorysim-staging-admin",
+              "--role", "staging", "--seed", "${FACTORYSIM_SEED:-42}", "--version", "${FACTORYSIM_VERSION:-v1}"]
+    networks:
+      agentos_sim: {}
+      ctrl:
+        aliases: [factorysim-staging-admin]
+    ports:
+      - "127.0.0.1:${FACTORYSIM_STAGING_PORT:-8101}:8000"
+      - "127.0.0.1:${FACTORYSIM_STAGING_ADMIN_PORT:-9101}:9000"
 
   llm-builder:
     <<: *llama
