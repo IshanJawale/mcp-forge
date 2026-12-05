@@ -4,6 +4,7 @@ AgentOS (AIP-2 project) studies whether **small local models (~0.8B) can learn a
 
 - **[PLAN.md](PLAN.md)** is the source of truth for architecture, schemas, experiments and roadmap. Read the relevant section first, and update it in the same change when the design moves.
 - **[AGENT.md](AGENT.md)** covers the action schema, lead agent, subagent archetypes, controller and naive baseline. Read it before touching agent behaviour or prompts.
+- **[TASK.md](TASK.md)** tracks progress: every task with its status (done / in progress / to do / blocked), milestones and open issues. Update its row in the same PR that changes the work.
 - **[TEAM.md](TEAM.md)** gives ownership: Ishan = Tool Factory and environment (builder, sandbox, RAG, AppForge, runner, plus all GPU work: model serving, 7–9B runs, recordings, grid, demo); Soham = agent brain and demo surface (`LLMClient`, harness, subagents, controller, static checks, registry, API, dashboard). Shared contracts live in `agentos/schemas/`. All changes go through PRs that either person may merge without approval once tests pass; changes to shared contracts must update the fakes and be flagged to the other person. Build against the other track's fakes, never its half-finished code.
 
 ## Priorities
