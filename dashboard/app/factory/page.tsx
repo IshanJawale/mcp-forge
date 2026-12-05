@@ -1,6 +1,5 @@
-import FactoryReplay from "../replay";
-import { snapshots } from "../factory-data";
+import FactoryControlCentre from "../factory-control-centre";
 
 export default function FactoryPage() {
-  return <FactoryReplay frames={snapshots} />;
+  return <FactoryControlCentre />;
 }

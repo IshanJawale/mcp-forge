@@ -1,5 +1,5 @@
-import Operator from "./operator";
+import FactoryControlCentre from "./factory-control-centre";
 
 export default function Page() {
-  return <Operator />;
+  return <FactoryControlCentre />;
 }

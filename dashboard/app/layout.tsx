@@ -3,8 +3,8 @@ import type { ReactNode } from "react";
 import "./styles.css";
 
 export const metadata: Metadata = {
-  title: "FactorySim | FORGE",
-  description: "Replay the FactorySim M4 recovery scenario.",
+  title: "FORGE | Factory Control Centre",
+  description: "Autonomous self-extending multi-agent digital twin for industrial factory recovery.",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

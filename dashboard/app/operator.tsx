@@ -141,7 +141,7 @@ export default function Operator() {
 
   return <>
     <header className="topbar"><span className="brand">FORGE</span><span className="topbar-separator" />
-      <span>Control room</span><Link className="mode" href="/factory">FactorySim replay</Link></header>
+      <span>ShopSim Operator</span><Link className="mode" href="/">Factory Control Centre</Link></header>
     <main>
       <header className="hero"><h1>ShopSim operations</h1>
         <p>Launch an isolated environment, run an objective, and review its trace.</p></header>
