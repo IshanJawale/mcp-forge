@@ -283,3 +283,74 @@ def test_write_lead_waits_for_scope_results_before_leaving_research():
     assert any("outstanding researchers" in e.payload["reason"] for e in events if e.type == "action.rejected")
     assert "Partial research from researcher-1" not in lead.calls[4][0][1]["content"]
     assert "Partial research from researcher-1" in lead.calls[5][0][1]["content"]
+
+
+def test_builder_and_test_writer_collect_disjoint_artifacts_in_parallel():
+    lead = build_actions()
+    scope = f"tool:{TOOL}"
+    actions = [
+        *lead[:4],
+        {"type": "spawn_subagents", "tasks": [
+            {"archetype": "builder", "scope": scope, "budget_steps": 2, "brief": "Write the tool."},
+            {"archetype": "test_writer", "scope": scope, "budget_steps": 2, "brief": "Write tests from the tool spec."},
+        ]},
+        {"type": "wait_subagents", "ids": ["builder-1", "test_writer-2"]},
+        {"type": "start_tests", },
+        {"type": "run_tests", "tool": TOOL},
+        {"type": "register_tool", "tool": TOOL},
+        {"type": "call_tool", "tool": TOOL, "args": {}},
+        PROBE, {"type": "submit", "summary": "Complete", "self_check": "Checked refunds"},
+    ]
+    code = "return {'refunded': 2}"
+    builder = FakeLLM([LLMResult(text=json.dumps({"tool": TOOL, "version": "0.1.0", "slots": {"tool_body": code}}),
+                                 model="builder", completion_tokens=10)])
+    writer = FakeLLM([LLMResult(text=json.dumps({"tool": TOOL, "cases": TESTS}), model="writer", completion_tokens=10)])
+    wb = FakeWorkbench(test_reports={TOOL: [pass_report("eligible", "repeatable", "count_all")]},
+                        call_results={TOOL: [{"refunded": 2}]})
+    outcome, events = run_script(actions, wb, research_model_for={"builder-1": builder, "test_writer-2": writer}.__getitem__)
+    assert outcome.status == "submitted"
+    assert wb.calls == [(TOOL, {}, "live")]
+    assert code not in writer.calls[0][0][-1]["content"]
+    assert any(event.type == "tool.code_written" and event.payload["content"] == code for event in events)
+    assert any(event.type == "tool.tests_written" for event in events)
+
+
+def test_debugger_cites_staging_evidence_before_the_lead_repairs():
+    class Debugger:
+        async def complete(self, messages, schema, *, phase):
+            payload = json.loads(messages[-1]["content"].split("Input: ", 1)[1])
+            assert "expected 2" in payload["failure"]
+            return LLMResult(text=json.dumps({
+                "symptom": "Undercount", "suspected_cause": "One result is skipped",
+                "evidence": [payload["evidence"]], "doc_query": "refund pagination",
+                "fix_plan": [{"slot": "tool_body", "change": "Count all eligible refunds"}],
+            }), model="debugger", completion_tokens=10)
+
+    wb = FakeWorkbench(test_reports={TOOL: [fail_report("count_all", "expected 2, got 1")]})
+    actions = [
+        *build_actions(),
+        {"type": "spawn_subagents", "tasks": [{"archetype": "debugger", "scope": f"tool:{TOOL}",
+                                              "brief": "Diagnose the undercount.", "budget_steps": 2}]},
+        {"type": "wait_subagents", "ids": ["debugger-1"]},
+    ]
+    _, events = run_script(actions, wb, research_model_for=lambda _: Debugger())
+    report = next(event for event in events if event.type == "tool.test_run")
+    diagnosis = next(event for event in events if event.type == "tool.diagnosis")
+    assert diagnosis.payload["evidence"] == [f"event:{report.seq}"]
+
+
+def test_escalation_uses_the_second_model_without_repeating_a_live_call():
+    from agentos.controller import Decision
+
+    class Decider:
+        async def decide(self, state, decision_id, options):
+            chosen = "escalate_to_large" if decision_id == "D5" else options[0]
+            return Decision(decision=chosen, confidence=1, reason="Use the selected workflow action.")
+
+    repair = FakeLLM([LLMResult(text='{"type":"write_code","tool":"refund_delayed","slot":"tool_body","content":"return {}"}',
+                                completion_tokens=1, model="large")])
+    wb = FakeWorkbench(test_reports={TOOL: [fail_report("count_all", "expected 2, got 1")]})
+    _, events = run_script(build_actions(), wb, decider=Decider(), escalation=("large", repair))
+    assert repair.calls
+    assert any(e.type == "decision.made" and e.payload["choice"] == "escalate_to_large" for e in events)
+    assert wb.calls == []

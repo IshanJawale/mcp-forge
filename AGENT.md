@@ -169,12 +169,16 @@ All subagents: depth 1 (they can't start subagents), their own context, a scoped
 
 ## 5. Spawning subagents
 
-The write CLI enables the first research workflow with `--research-subagents`. It exposes only
-researcher spawns and collection in RESEARCH. Each scope names public resources such as
+The write CLI enables workers with `--subagents`. Each research scope names public resources such as
 `docs:orders,refunds`; a worker can read matching public doc pages and probe those resources
 with GET. Workers submit typed notes from their own evidence or return partial notes on timeout.
 The lead receives those notes only after waiting and still provides its own documentation
 and GET evidence before specifying a tool.
+
+BUILD can delegate code and tests to separate workers on the current `tool:<name>`. The test
+writer receives the spec and research notes. The debugger runs in REPAIR with the staging
+report and its event reference. The lead collects code and tests into the Workbench and uses
+the diagnosis as evidence when choosing a repair.
 
 
 **Who decides:** in configs with a Decision LLM, decision D1 (PLAN §11) proposes the spawn and the lead fills in the briefs. In rules configs, the rule controller proposes. The lead may also issue `spawn_subagents` itself in RESEARCH, BUILD or REPAIR. Every spawn is logged with a reason.
@@ -234,8 +238,8 @@ When the controller's output is schema-invalid or its confidence is below 0.3, t
 A plain ReAct agent used to measure the value of the harness:
 - Prompt: objective + all docs concatenated (truncated to fit) + tool descriptions + "Thought / Action / Action Input" format.
 - Parsed by regex; unparseable output costs a step and gets a generic error.
-- Same tools: `search_docs`, `api_probe`, `write_file` (whole `server.py`), `run_tests` (it also writes its own tests as data), `register_tool`, `call_tool`, `submit`.
-- No phases, grammar, templates, observation normalisation, subagents or controller. Same step and token budgets.
+- Same public tools and budgets, including `write_file` for one complete Python tool module and tests as data.
+- The lead uses no phases, action grammar, subagents or controller. The broker maps the module into the shared checked server envelope for isolated execution.
 
 ---
 

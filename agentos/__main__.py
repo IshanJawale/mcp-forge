@@ -7,7 +7,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import yaml
@@ -18,9 +18,11 @@ from agentos.builder.static_checks import check_slot
 from agentos.controller import LLMDecider
 from agentos.events import EventBus, JsonlSink
 from agentos.harness.readonly import AnswerObjective, ReadOnlyHarness
+from agentos.harness.session import RunBudget
 from agentos.harness.shop_probe import ShopProbe
-from agentos.harness.write import ActionObjective, WriteHarness
+from agentos.harness.write import ActionObjective, WriteBudget, WriteHarness
 from agentos.llm import LLMClient, ModelsConfig
+from agentos.naive import NaiveHarness
 from agentos.rag import FakeDocs, HybridDocs
 from agentos.rag.corrections import EvidenceLog
 from agentos.registry import Registry
@@ -64,13 +66,23 @@ async def _run(args: argparse.Namespace) -> int:
         raise ValueError(f"Model key is absent from {args.models}: {args.model}")
     if args.research_subagents and not isinstance(objective, ActionObjective):
         raise ValueError("Research subagents are available for write objectives")
+    if args.harness == "naive" and (args.decision_model or args.research_subagents or args.escalation_model):
+        raise ValueError("The naive harness has no controller or subagents")
+    if args.escalation_model is not None:
+        if not isinstance(objective, ActionObjective) or args.escalation_model not in config.models:
+            raise ValueError("Select a configured escalation model for a write objective")
+        if config.models[args.escalation_model].base_url == config.models[args.model].base_url:
+            raise ValueError("The escalation model needs a separate local inference endpoint")
     if args.decision_model is not None:
         if not isinstance(objective, ActionObjective):
             raise ValueError("The decision model is available for write objectives")
         if args.decision_model not in config.models:
             raise ValueError(f"Decision model key is absent from {args.models}: {args.decision_model}")
-    session = uuid4()
+    session = args.session_id or uuid4()
     log = args.log_dir / f"{session}.jsonl"
+    budget_type = WriteBudget if isinstance(objective, ActionObjective) else RunBudget
+    budget = budget_type.model_validate({name: getattr(args, name) for name in ("steps", "generated_tokens", "probes", "time_s")
+                                         if getattr(args, name) is not None})
     workbench = None
     registry_path = None
     if isinstance(objective, ActionObjective):
@@ -84,18 +96,24 @@ async def _run(args: argparse.Namespace) -> int:
             raise ValueError("Use the HTTP origin of the local session broker")
         workbench = SandboxWorkbench(broker_session, RemoteBroker(broker_url), RemoteBroker(broker_url, "live"),
                                      checker=check_slot)
-        registry_path = log.with_suffix(".sqlite")
+        if args.harness == "full":
+            registry_path = log.with_suffix(".sqlite")
     evidence = EvidenceLog(JsonlSink(log))
     events = EventBus(session, evidence)
     llm = LLMClient(config, args.model, events=events)
     decider = (LLMDecider(LLMClient(config, args.decision_model, events=events, agent_id="controller"))
                if args.decision_model else None)
+    escalation = ((args.escalation_model, LLMClient(config, args.escalation_model, events=events))
+                  if args.escalation_model else None)
     async with httpx.AsyncClient(base_url=args.app_url, trust_env=False, timeout=10) as http:
         probe = ShopProbe(http, SimAppConfig(version=args.version))
         docs = (HybridDocs(evidence=evidence.get, version=args.version) if args.docs == "hybrid"
                 else FakeDocs(evidence_check=lambda *_: False))
-        if isinstance(objective, AnswerObjective):
-            outcome = await ReadOnlyHarness(llm, docs, probe, events).run(objective)
+        if args.harness == "naive":
+            outcome = await NaiveHarness(llm, docs, probe, events, corpus=ROOT / "simapp" / "docs" / "shopsim",
+                                         budget=budget, workbench=workbench).run(objective)
+        elif isinstance(objective, AnswerObjective):
+            outcome = await ReadOnlyHarness(llm, docs, probe, events, budget=budget).run(objective)
         else:
             assert workbench is not None and registry_path is not None
             research_model_for = None
@@ -104,11 +122,11 @@ async def _run(args: argparse.Namespace) -> int:
                     return LLMClient(config, args.model, events=events, agent_id=agent_id)
 
             outcome = await WriteHarness(
-                llm, docs, probe, workbench, events, registry=Registry(registry_path), model_name=args.model,
+                llm, docs, probe, workbench, events, budget=budget, registry=Registry(registry_path), model_name=args.model,
                 run_config={"docs": args.docs, "app_version": args.version, "decision_model": args.decision_model,
-                            "research_subagents": args.research_subagents},
+                            "research_subagents": args.research_subagents, "escalation_model": args.escalation_model},
                 decider=decider, research_model_for=research_model_for,
-                research_probe_for=lambda: ShopProbe(http, SimAppConfig(version=args.version)),
+                research_probe_for=lambda: ShopProbe(http, SimAppConfig(version=args.version)), escalation=escalation,
             ).run(objective)
     print(json.dumps({
         "objective": objective.id,
@@ -131,11 +149,19 @@ def main() -> int:
     run.add_argument("--version", choices=["v1", "v2"], default="v1")
     run.add_argument("--models", type=Path, default=ROOT / "config/models.yaml")
     run.add_argument("--model", default="builder-small")
+    run.add_argument("--harness", choices=["full", "naive"], default="full")
+    run.add_argument("--steps", type=int)
+    run.add_argument("--generated-tokens", type=int)
+    run.add_argument("--probes", type=int)
+    run.add_argument("--time-s", type=int)
     run.add_argument("--decision-model", help="Optional local model key for write-workflow decisions")
-    run.add_argument("--research-subagents", action="store_true", help="Enable scoped research on write objectives")
+    run.add_argument("--subagents", "--research-subagents", dest="research_subagents", action="store_true",
+                     help="Enable scoped workers on write objectives")
+    run.add_argument("--escalation-model", help="Optional second local model for write repair escalation")
     run.add_argument("--docs", choices=["hybrid", "fake"], default="hybrid",
                      help="hybrid = BM25 + bge-small + RRF (PLAN §12.1); fake = keyword overlap")
     run.add_argument("--log-dir", type=Path, default=Path("data/runs"))
+    run.add_argument("--session-id", type=UUID, help="Use the Control API's event session ID")
     args = parser.parse_args()
     try:
         return asyncio.run(_run(args))

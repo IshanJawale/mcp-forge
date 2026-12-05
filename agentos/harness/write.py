@@ -27,6 +27,7 @@ from agentos.schemas.actions import (
     Phase,
     RegisterTool,
     RunTests,
+    SpawnDebugger,
     SpawnSubagents,
     StartSpec,
     StartTests,
@@ -36,10 +37,11 @@ from agentos.schemas.actions import (
     WriteSpec,
     WriteTests,
 )
-from agentos.schemas.results import RunOutcome
+from agentos.schemas.results import CodeDraft, Diagnosis, ResearchNotes, RunOutcome, TestSuite
 from agentos.schemas.tools import RegisteredTool, SlotName, TestCase, TestReport, ToolState
 from agentos.subagents import SubagentManager
-from agentos.subagents.researcher import ResearchError
+from agentos.subagents.researcher import ResearchError, ResearchResult
+from agentos.subagents.tool_workers import WorkInput
 
 
 class ActionObjective(BaseModel):
@@ -69,6 +71,9 @@ class _ToolRun:
     changed_since_test: bool = False
     research_before_repair: bool = False
     registered: RegisteredTool | None = None
+    worker_research: list[ResearchNotes] = field(default_factory=list)
+    last_test_event: str | None = None
+    active_model: str | None = None
 
     @property
     def built(self) -> list[str]:
@@ -93,6 +98,10 @@ def _context(
     if session.phase == Phase.RESEARCH and session.subagents is not None:
         instruction += (" For disjoint resources you may spawn researchers with docs:<resource> scopes. "
                         "Wait for their IDs before starting the spec. Keep lead GET and documentation evidence.")
+    elif session.subagents and session.phase == Phase.BUILD:
+        instruction += " You may spawn a builder and test_writer with tool:<name> scopes, then wait for their IDs."
+    elif session.subagents and session.phase == Phase.REPAIR:
+        instruction += " You may spawn a debugger with a tool:<name> scope, then wait for diagnosis."
     system = f"{_LEAD_PROMPT.rstrip()}\nPhase: {session.phase.value}. {instruction}"
     artifacts = []
     if tool_run.tool:
@@ -105,7 +114,7 @@ def _context(
         artifacts.append("Tool spec: " + state.spec.model_dump_json())
     task = f"Steps left: {session.budget_left().steps}\nObjective: {objective.task}"
     if session.subagents and session.subagents.pending_ids:
-        task = f"Researchers to collect: {', '.join(session.subagents.pending_ids)}\n{task}"
+        task = f"Workers to collect: {', '.join(session.subagents.pending_ids)}\n{task}"
     return write_messages(
         limits,
         system=system,
@@ -127,6 +136,7 @@ class WriteHarness:
         model_name: str | None = None, run_config: dict[str, JsonValue] | None = None,
         decider: Decider | None = None, research_model_for: Callable[[str], CompletionClient] | None = None,
         research_probe_for: Callable[[], Probe] | None = None,
+        escalation: tuple[str, CompletionClient] | None = None,
     ) -> None:
         self._model = model
         self._docs = docs
@@ -140,6 +150,7 @@ class WriteHarness:
         self._decider = decider
         self._research_model_for = research_model_for
         self._research_probe_for = research_probe_for or (lambda: probe)
+        self._escalation = escalation
 
     async def run(self, objective: ActionObjective) -> RunOutcome:
         subagents = None
@@ -193,24 +204,10 @@ class WriteHarness:
                             session.transition(Phase.SPEC, "Retrieved docs and confirmed a public GET")
                         else:
                             session.reject("Retrieve relevant docs and complete a public GET before specifying the tool.")
-                    case SpawnSubagents():
-                        assert session.subagents is not None
-                        assignments = session.subagents.plan(action.tasks, session.budget_left(), self._budget.steps)
-                        options = (f"research_k({len(assignments)})", "none")
-                        decision = await session.controller.choose(session.controller_state(), "D1", options)
-                        if decision.decision == "none":
-                            session.reject(f"Research spawn declined: {decision.reason}")
-                        else:
-                            ids = session.subagents.spawn(assignments, decision.reason)
-                            session.recent.append(f"Researchers started: {', '.join(ids)}. Use wait_subagents to collect.")
+                    case SpawnSubagents() | SpawnDebugger():
+                        await self._spawn_workers(action, session, tool_run)
                     case WaitSubagents():
-                        assert session.subagents is not None
-                        results = await session.subagents.wait(action.ids)
-                        for agent_id, result in results.items():
-                            label = "Partial research" if result.partial else "Research"
-                            session.notes.append(f"{label} from {agent_id}: {result.notes.model_dump_json()}")
-                        session.recent.append(f"Collected researchers: {', '.join(results)}")
-                        session.repeats.clear()
+                        await self._collect_workers(action, session, tool_run)
                     case WriteSpec():
                         spec = action.spec.model_copy(update={"version": "0.1.0"})
                         state = await self._workbench.write_spec(spec)
@@ -221,20 +218,19 @@ class WriteHarness:
                         session.transition(Phase.BUILD, "Stored the tool specification")
                     case WriteCode():
                         self._check_tool(action.tool, tool_run)
+                        if session.subagents and (session.subagents.has_role("builder") or session.subagents.has_role("debugger")):
+                            session.reject("Collect the pending code or diagnosis before editing the tool.")
+                            continue
                         if tool_run.research_before_repair:
                             session.reject("Retrieve documentation about the staging failure before patching.")
                             continue
                         await self._write_slot(action, session, tool_run)
                     case WriteTests():
                         self._check_tool(action.tool, tool_run)
-                        state = await self._workbench.write_tests(action.tool, action.cases)
-                        tool_run.cases = list(action.cases)
-                        event = self._events.emit("tool.tests_written", phase=session.phase, payload={
-                            "tool": state.tool, "version": state.version,
-                            "cases": [case.model_dump(mode="json") for case in action.cases],
-                        })
-                        tool_run.artifact_events.append(event.event_id)
-                        session.recent.append(f"Saved {state.test_cases} tests for {state.tool}")
+                        if session.subagents and session.subagents.has_role("test_writer"):
+                            session.reject("Collect the pending tests before editing them.")
+                            continue
+                        await self._write_tests(action, session, tool_run)
                     case StartTests():
                         self._start_tests(session, tool_run)
                     case RunTests():
@@ -276,6 +272,71 @@ class WriteHarness:
         if tool != tool_run.tool:
             raise WorkbenchError("unknown_tool", f"The current tool is {tool_run.tool!r}.")
 
+    async def _spawn_workers(
+        self, action: SpawnSubagents | SpawnDebugger, session: LeadSession, tool_run: _ToolRun,
+    ) -> None:
+        manager = session.subagents
+        assert manager is not None
+        inputs = None
+        if session.phase != Phase.RESEARCH:
+            if tool_run.tool is None:
+                raise ResearchError("Write the tool specification before spawning workers.")
+            state = self._workbench.state(tool_run.tool)
+            inputs = WorkInput(spec=state.spec.model_copy(update={"version": state.version}),
+                               research=tool_run.worker_research, slots=tool_run.slots,
+                               failure=state.last_report, evidence=[tool_run.last_test_event] if tool_run.last_test_event else [])
+        assignments = manager.plan(action.tasks, session.budget_left(), self._budget.steps,
+                                   phase=session.phase, inputs=inputs)
+        if session.phase == Phase.REPAIR:
+            reason = "Inspect the failed staging test and propose a repair."
+        else:
+            choice = f"research_k({len(assignments)})" if session.phase == Phase.RESEARCH else "build_and_test"
+            decision = await session.controller.choose(session.controller_state(), "D1", (choice, "none"))
+            if decision.decision == "none":
+                session.reject(f"Worker spawn declined: {decision.reason}")
+                return
+            reason = decision.reason
+        ids = manager.spawn(assignments, reason)
+        session.recent.append(f"Workers started: {', '.join(ids)}. Use wait_subagents to collect.")
+
+    async def _collect_workers(self, action: WaitSubagents, session: LeadSession, tool_run: _ToolRun) -> None:
+        assert session.subagents is not None
+        results = await session.subagents.wait(action.ids)
+        for agent_id, result in results.items():
+            if isinstance(result, ResearchResult):
+                tool_run.worker_research.append(result.notes)
+                label = "Partial research" if result.partial else "Research"
+                session.notes.append(f"{label} from {agent_id}: {result.notes.model_dump_json()}")
+                continue
+            output = result.output
+            if isinstance(output, CodeDraft):
+                self._check_tool(output.tool, tool_run)
+                for slot, content in output.slots.items():
+                    await self._write_slot(WriteCode(type="write_code", tool=output.tool, slot=slot, content=content),
+                                           session, tool_run)
+            elif isinstance(output, TestSuite) and not output.spec_issues:
+                self._check_tool(output.tool, tool_run)
+                await self._write_tests(WriteTests(type="write_tests", tool=output.tool, cases=output.cases),
+                                        session, tool_run)
+            elif isinstance(output, Diagnosis):
+                self._events.emit("tool.diagnosis", phase=session.phase, payload=output.model_dump(mode="json"))
+                session.notes.append(f"Diagnosis from {agent_id}: {output.model_dump_json()}")
+            else:
+                detail = ", ".join(output.spec_issues) if isinstance(output, TestSuite) else result.reason
+                session.recent.append(f"Worker {agent_id} returned no usable artifact: {detail}")
+        session.recent.append(f"Collected workers: {', '.join(results)}")
+        session.repeats.clear()
+
+    async def _write_tests(self, action: WriteTests, session: LeadSession, tool_run: _ToolRun) -> None:
+        state = await self._workbench.write_tests(action.tool, action.cases)
+        tool_run.cases = list(action.cases)
+        event = self._events.emit("tool.tests_written", phase=session.phase, payload={
+            "tool": state.tool, "version": state.version,
+            "cases": [case.model_dump(mode="json") for case in action.cases],
+        })
+        tool_run.artifact_events.append(event.event_id)
+        session.recent.append(f"Saved {state.test_cases} tests for {state.tool}")
+
     async def _write_slot(self, action: WriteCode, session: LeadSession, tool_run: _ToolRun) -> None:
         if tool_run.slots.get(action.slot) == action.content:
             session.reject(f"Slot {action.slot} already contains this code.")
@@ -300,6 +361,9 @@ class WriteHarness:
         session.recent.append(f"{action.slot} saved in v{result.version}. Static check {summary}"[:800])
 
     def _start_tests(self, session: LeadSession, tool_run: _ToolRun) -> None:
+        if session.subagents and session.subagents.open_count:
+            session.reject("Collect pending workers before running staging tests.")
+            return
         if tool_run.tool is None:
             session.reject("Write a tool specification before requesting tests.")
             return
@@ -319,13 +383,14 @@ class WriteHarness:
             **report.model_dump(mode="json"), "passed": report.passed, "all_passed": report.passed,
             "passed_count": report.passed_count, "total": report.total, "target": "staging",
         })
+        tool_run.last_test_event = f"event:{event.seq}"
         if self._registry is not None:
             state = self._workbench.state(tool)
             if (report.tool, report.version) != (state.tool, state.version):
                 raise RunStopped("gave_up", "Staging report does not match the current tool version")
             self._registry.save(ToolRevision(
                 spec=state.spec.model_copy(update={"version": state.version}), slots=tool_run.slots,
-                cases=tool_run.cases, report=report, model=self._model_name, config=self._run_config,
+                cases=tool_run.cases, report=report, model=tool_run.active_model or self._model_name, config=self._run_config,
                 event_ids=[*tool_run.artifact_events, event.event_id],
             ))
         session.recent.append(report.summary()[:800])
@@ -341,6 +406,10 @@ class WriteHarness:
         options = ("repair", "re_research") if report.static_ok else ("repair",)
         decision = await session.controller.choose(session.controller_state(), "D3", options)
         tool_run.research_before_repair = decision.decision == "re_research"
+        if self._escalation is not None and tool_run.active_model is None:
+            switch = await session.controller.choose(session.controller_state(), "D5", ("stay", "escalate_to_large"))
+            if switch.decision == "escalate_to_large":
+                tool_run.active_model, session.model = self._escalation
         session.transition(Phase.REPAIR, "A staging test failed")
 
     async def _register(self, tool: str, session: LeadSession, tool_run: _ToolRun) -> None:

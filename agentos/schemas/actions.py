@@ -130,6 +130,14 @@ class SpawnResearchers(SpawnSubagents):
     tasks: list[ResearcherTask] = Field(min_length=1, max_length=3)
 
 
+class BuildWorkerTask(SubagentTask):
+    archetype: Literal["builder", "test_writer"]
+
+
+class SpawnBuildWorkers(SpawnSubagents):
+    tasks: list[BuildWorkerTask] = Field(min_length=1, max_length=2)
+
+
 class DebuggerTask(SubagentTask):
     archetype: Literal["debugger"]
 
@@ -210,6 +218,8 @@ _WRITE_LEAD_MODELS = {
 _WRITE_RESEARCH_MODELS = {
     **_WRITE_LEAD_MODELS,
     Phase.RESEARCH: (*_WRITE_LEAD_MODELS[Phase.RESEARCH], SpawnResearchers, WaitSubagents),
+    Phase.BUILD: (*_WRITE_LEAD_MODELS[Phase.BUILD], SpawnBuildWorkers, WaitSubagents),
+    Phase.REPAIR: (*_WRITE_LEAD_MODELS[Phase.REPAIR], SpawnDebugger, WaitSubagents),
 }
 
 
@@ -242,5 +252,7 @@ def write_action_schema(phase: Phase, *, allow_give_up: bool = False, research_s
     return _action_adapter(phase, allow_give_up, "write_research" if research_subagents else "write_lead").json_schema()
 
 
-def parse_write_action(raw: str, phase: Phase, *, allow_give_up: bool = False, research_subagents: bool = False) -> Action:
+def parse_write_action(
+    raw: str, phase: Phase, *, allow_give_up: bool = False, research_subagents: bool = False,
+) -> Action | SpawnDebugger:
     return _action_adapter(phase, allow_give_up, "write_research" if research_subagents else "write_lead").validate_json(raw)

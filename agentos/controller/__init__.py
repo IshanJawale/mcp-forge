@@ -111,6 +111,8 @@ class RuleDecider:
                 choice, reason = "continue", "The workflow still has steps available."
             elif "give_up" in options:
                 choice, reason = "give_up", "A workflow guard requires the run to stop."
+        elif decision_id == "D5" and state.repair_count >= 2 and "escalate_to_large" in options:
+            choice, reason = "escalate_to_large", "Two repairs failed while the escalation model was available."
         return Decision(decision=choice, confidence=1.0, reason=reason)
 
 

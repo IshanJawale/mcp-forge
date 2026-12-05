@@ -195,3 +195,29 @@ def test_local_model_compiles_research_schemas():
         assert _ACTIONS.validate_json(child.text)
 
     asyncio.run(run())
+
+
+@pytest.mark.llm
+@pytest.mark.skipif(os.getenv("AGENTOS_RUN_LLM") != "1", reason="requires a running local llama-server")
+def test_local_model_compiles_tool_worker_result_schemas():
+    from agentos.schemas.results import CodeDraft, Diagnosis, TestSuite
+
+    root = Path(__file__).resolve().parents[2]
+    model = LLMClient(ModelsConfig.load(root / "config/models.yaml"), "builder-small",
+                      events=EventBus(uuid4(), lambda _: None))
+    examples = [
+        (CodeDraft, {"tool": "find_orders", "version": "0.1.0", "slots": {"tool_body": "return {}"}}),
+        (TestSuite, {"tool": "find_orders", "cases": [], "spec_issues": ["Missing filter"]}),
+        (Diagnosis, {"symptom": "Wrong count", "suspected_cause": "Pagination was skipped", "evidence": ["event:1"],
+                     "fix_plan": [{"slot": "request_logic", "change": "Follow the next cursor"}]}),
+    ]
+
+    async def run():
+        for schema, sample in examples:
+            result = await model.complete(
+                [{"role": "user", "content": f"Output exactly this JSON object: {json.dumps(sample)}"}],
+                schema.model_json_schema(),
+            )
+            assert schema.model_validate_json(result.text)
+
+    asyncio.run(run())

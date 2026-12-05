@@ -29,9 +29,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, get_args
-from uuid import uuid4
+from uuid import UUID, uuid4
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from agentos.env.manager import (
     MARKABLE,
@@ -45,6 +45,7 @@ from agentos.env.manager import (
 )
 from agentos.env.simenv import SimEnv, SimEnvError
 from agentos.env.staging import StagingHooks
+from agentos.events import Event
 from agentos.sandbox.broker import LABEL, BrokerConfig, DockerRunner, SandboxBroker, docker_cli
 
 _ID = re.compile(r"^[a-z0-9]{4,32}$")
@@ -64,6 +65,7 @@ class RunResult(BaseModel):
     status: str | None = None  # the harness's outcome: submitted, budget_exhausted, ...
     answer: object = None
     events_path: str | None = None  # copied to the host results dir
+    registry_path: str | None = None
     error: str | None = None
 
 
@@ -364,7 +366,10 @@ class DockerEnvManager:
         return f"{container} did not listen on :{port}: {await self._log_tail(container)}"
 
     async def run_objective(self, env_id: str, objective_id: str, *, model: str | None = None,
-                            docs: Literal["hybrid", "fake"] = "hybrid", timeout_s: float = 1800.0) -> RunResult:
+                            docs: Literal["hybrid", "fake"] = "hybrid", timeout_s: float = 1800.0,
+                            session_id: UUID | None = None, on_event: Callable[[Event], None] | None = None,
+                            decision_model: bool = False, research_subagents: bool = False,
+                            mode: Literal["full", "naive"] = "full") -> RunResult:
         """Run one objective in the harness container (headless; the Control API wraps this for the demo).
 
         The harness talks to the live app's public API on the sim network and to the LLM servers on the
@@ -378,15 +383,33 @@ class DockerEnvManager:
         model = model or (rec.agent.model if rec.agent else "builder-small")
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,40}", model):
             raise EnvError("bad_model", f"model key {model!r} is not a plain key")
+        if mode not in {"full", "naive"}:
+            raise EnvError("bad_mode", "Choose the full or naive harness")
         self.mark(env_id, "RUNNING")
         harness = f"agentos-{env_id}-harness"
-        code, out, err = await self._docker([
+        if on_event is not None and session_id is None:
+            session_id = uuid4()
+        event_file = f"/work/runs/{session_id}.jsonl" if session_id else None
+        flags = f" --harness {mode}"
+        flags += f" --session-id {session_id}" if session_id else ""
+        flags += " --decision-model decider" if decision_model else ""
+        flags += " --research-subagents" if research_subagents else ""
+        sizes = rec.agent.budgets if rec.agent else {}
+        for key, flag in (("steps", "--steps"), ("tokens", "--generated-tokens"),
+                          ("probes", "--probes"), ("time_s", "--time-s")):
+            if key in sizes:
+                flags += f" {flag} {sizes[key]}"
+        command = [
             "exec", harness, "sh", "-c",
             "python -m agentos.env.container_models --dst /work/models.yaml && "
             f"python -m agentos run --objective {objective_id} --app-url http://simapp-live:8000 "
             f"--version {rec.app.version} --models /work/models.yaml --model {model} --docs {docs} "
-            "--log-dir /work/runs",
-        ], timeout_s)
+            f"--log-dir /work/runs{flags}",
+        ]
+        if on_event is not None and event_file is not None:
+            code, out, err = await self._stream_objective(command, harness, event_file, on_event, timeout_s)
+        else:
+            code, out, err = await self._docker(command, timeout_s)
         result = RunResult(env_id=env_id, objective=objective_id, exit_code=code)
         lines = [line for line in out.splitlines() if line.startswith("{")]
         if lines:
@@ -396,13 +419,19 @@ class DockerEnvManager:
                 summary = {}
             result.status, result.answer = summary.get("status"), summary.get("answer")
             events = summary.get("events")
-            if isinstance(events, str) and events.startswith("/work/runs/") and events.endswith(".jsonl"):
+            if isinstance(events, str) and re.fullmatch(r"/work/runs/[a-f0-9-]{36}\.jsonl", events):
                 ecode, eout, _ = await self._docker(["exec", harness, "cat", events], 120.0)
                 if ecode == 0:
-                    dest = self._results_dir / env_id / f"{objective_id}.jsonl"
+                    dest = self._results_dir / env_id / (f"{session_id}.jsonl" if session_id else f"{objective_id}.jsonl")
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     dest.write_text(eout, encoding="utf-8")
                     result.events_path = str(dest)
+                    registry = events.removesuffix(".jsonl") + ".sqlite"
+                    if summary.get("registry") == registry:
+                        db_dest = dest.with_suffix(".sqlite")
+                        rcode, _, _ = await self._docker(["cp", f"{harness}:{registry}", str(db_dest)], 120.0)
+                        if rcode == 0:
+                            result.registry_path = str(db_dest)
         if result.status is None:
             result.error = (err or out).strip()[-_STDERR_LIMIT:]
             self.mark(env_id, "ERROR")
@@ -410,6 +439,35 @@ class DockerEnvManager:
         else:
             self.mark(env_id, "SUBMITTED")
         return result
+
+    async def _stream_objective(
+        self, command: list[str], harness: str, event_file: str,
+        on_event: Callable[[Event], None], timeout_s: float,
+    ) -> tuple[int, str, str]:
+        cursor = 0
+        run = asyncio.create_task(self._docker(command, timeout_s))
+
+        async def forward() -> None:
+            nonlocal cursor
+            code, output, _ = await self._docker(["exec", harness, "tail", "-n", f"+{cursor + 1}", event_file], 5.0)
+            if code == 0:
+                for line in output.splitlines():
+                    try:
+                        event = Event.model_validate_json(line)
+                    except ValidationError:
+                        break  # the writer may still be appending the last line
+                    on_event(event)
+                    cursor += 1
+
+        try:
+            while not run.done():
+                await asyncio.wait({run}, timeout=0.5)
+                await forward()
+            return await run
+        finally:
+            if not run.done():
+                run.cancel()
+                await asyncio.gather(run, return_exceptions=True)
 
     async def status(self, env_id: str) -> EnvStatus:
         rec = self._get(env_id)

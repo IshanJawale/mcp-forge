@@ -1,6 +1,5 @@
-import FactoryReplay from "./replay";
-import { snapshots } from "./factory-data";
+import Operator from "./operator";
 
 export default function Page() {
-  return <FactoryReplay frames={snapshots} />;
+  return <Operator />;
 }

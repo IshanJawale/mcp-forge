@@ -15,8 +15,8 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | Who | Next up | Why it's first |
 |---|---|---|
 | Ishan | I10 prompts (`builder`, `test_writer`, `debugger`), tuned on live 0.8B runs; then I12 AppForge | environment, reference tools and experiment runner are done; the Tool Factory now needs its prompts |
-| Soham | S7–S9: prompts, subagent manager and controller | The single-lead write path is wired to the isolated session broker. Live objective acceptance is still pending. |
-| Soham | Control API and dashboard integration (S11–S12, S14) | Connect the replay and Tool Studio to real session artifacts when the APIs are ready. |
+| Soham | Run live acceptance and tune the prompts (S3–S9) | All four worker roles and controller paths are wired. Live acceptance results are tracked separately. |
+| Soham | Live demo and experiment validation (S11–S12, S14) | Operator API and dashboard replay are connected. FactorySim feed and v2 tool carry-over still need integration. |
 | Both | Decide the open questions on PR #10 (FactorySim) | blocks the demo-app plan |
 
 ---
@@ -80,13 +80,13 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | S5 | Context manager + observation normalisation | 🟡 | Configurable write context sections, priority for verified corrections, normalised probe and test observations |
 | S6 | Parser, repair prompts, guards, `api_probe` (GET-only) | 🟡 | Single-lead guards cover invalid replies, repetition, budgets, frozen repairs and live execution |
 | S7 | Lead + `researcher` prompts | 🟡 | Scoped researcher prompt and typed notes are wired into the write lead. Both research action grammars passed a local 0.8B smoke test. Live tuning is pending. |
-| S8 | Subagent manager | 🟡 | Parallel scoped research, budget accounting, typed result collection, timeout and cancellation are wired. Builder, test writer and debugger integration are pending. |
-| S9 | Controller: rules + Decision LLM behind a `Decider` interface, decision logging | 🟡 | Bounded decision traces, legal phase transitions, repair vs. doc research, and stop checkpoints are wired. D1 can approve a proposed research spawn. Other archetype decisions, model escalation, and experiment config wiring are pending. |
-| S10 | Naive ReAct baseline | ⏳ | |
-| S11 | Control API (FastAPI + SSE, record/replay) | ⏳ | against `FakeEnvManager` |
-| S12 | Frontend (Next.js) | 🟡 | FactorySim M4 fixture replay follows the proposal in `alternative.md`. The Control API and simulator projector feed are pending. |
+| S8 | Subagent manager | ✅ | Researcher, builder, test writer and debugger dispatch, disjoint scopes, shared budgets, explicit collection and timeouts are wired. |
+| S9 | Controller: rules + Decision LLM behind a `Decider` interface, decision logging | 🟡 | Bounded decision traces, legal phase transitions, repair vs. doc research, and stop checkpoints are wired. Research and build D1, D2–D4, opt-in D5 and grid profile wiring are implemented. Multi-model live evaluation is pending. |
+| S10 | Naive ReAct baseline | ✅ | Plain-text action parsing, public docs, shared budgets and isolated staging/live execution. Model-written modules use the shared broker envelope. |
+| S11 | Control API (FastAPI + SSE, record/replay) | ✅ | Launch, logs, execution, resumable events, replay, gated verdicts, registry history and experiment summaries. AppForge generation awaits I12. |
+| S12 | Frontend (Next.js) | 🟡 | ShopSim launcher, SSE trace, verdict, Tool Studio and results are connected. FactorySim remains a fixture replay until its simulator feed is available. |
 | S13 | Static checks (`check_slot`) | ✅ | Source-only AST checks, Ruff and Bandit. The Sandbox Broker checks every bundle before starting Docker. |
-| S14 | Registry (SQLite) | 🟡 | The isolated write CLI records tested revisions, provenance and registration in SQLite. Tool Studio integration is pending. |
+| S14 | Registry (SQLite) | ✅ | The isolated write CLI saves tested revisions. The Env Manager exports the database and Tool Studio can inspect and diff its versions. |
 
 ## Shared (weeks 10–12)
 
@@ -106,4 +106,4 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | PR #10: rename to FORGE (decided) + FactorySim demo app (6 open questions in `alternative.md` §11) | ⏳ needs both | Ishan + Soham |
 | `poster/` (FORGE poster sources + renders) not committed | ⏳ commit sources, ignore `poster/out/` | Ishan |
 | Delete the merged `soham/read-only-harness` branch | ⏳ | Soham |
-| PR #9 asks for S9: `Decider` interface + full `ControllerState` logging | 🟡 Interface and lead decision traces are implemented. Grid capture is pending. | Soham |
+| PR #9 asks for S9: `Decider` interface + full `ControllerState` logging | 🟡 Interface and lead traces are wired into write runs, including configured grid trials. Multi-model validation is pending. | Soham |

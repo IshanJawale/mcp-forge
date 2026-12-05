@@ -114,3 +114,31 @@ main { max-width: 1330px; margin: 0 auto; padding: 30px 24px 42px; }
   .agvs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .outcomes { grid-template-columns: minmax(0, 1fr); }
 }
+
+.topbar a { text-decoration: none; }
+.operator-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.operator-panel { display: flex; flex-direction: column; gap: 10px; overflow-wrap: anywhere; }
+.operator-panel p, .operator-run header p { color: var(--muted); font-size: .86rem; line-height: 1.45; }
+.operator-panel label { display: grid; gap: 4px; font-size: .82rem; color: var(--muted); }
+.operator-panel input, .operator-panel select, .operator-panel button, .operator-actions button {
+  color: var(--ink); background: var(--card); border: 1px solid var(--border); border-radius: 6px;
+  padding: 8px 10px; font: inherit; min-width: 0;
+}
+.operator-panel button, .operator-actions button { cursor: pointer; text-align: left; }
+.operator-panel button:disabled, .operator-actions button:disabled { cursor: default; opacity: .55; }
+.operator-panel button.primary { background: var(--accent); color: white; }
+.operator-error { border-radius: 6px; background: var(--danger-soft); color: var(--danger); padding: 10px; margin-bottom: 12px; }
+.operator-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
+.operator-run, .operator-history { margin-top: 16px; }
+.operator-run > .operator-panel { margin-top: 14px; }
+.operator-log { background: #f1f5f5; border-radius: 6px; padding: 10px; white-space: pre-wrap; max-height: 20rem; overflow: auto; font-size: .75rem; }
+.operator-timeline { max-height: 20rem; overflow: auto; margin: 0; padding-left: 1.75rem; }
+.operator-timeline li { padding: 4px 0; font-size: .8rem; }
+.operator-timeline span { margin-left: 12px; color: var(--muted); }
+@media (max-width: 850px) { .operator-grid { grid-template-columns: minmax(0, 1fr); } }
+.operator-metrics { margin: 0; display: grid; gap: 4px; font-size: .8rem; }
+.operator-metrics div { display: flex; justify-content: space-between; gap: 8px; }
+.operator-metrics dt { color: var(--muted); }
+.operator-metrics dd { margin: 0; font-variant-numeric: tabular-nums; }
+.operator-results { width: 100%; min-width: 380px; border-collapse: collapse; font-size: .75rem; }
+.operator-results th, .operator-results td { text-align: left; border-bottom: 1px solid var(--border); padding: 5px; }
