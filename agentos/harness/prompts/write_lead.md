@@ -1,4 +1,4 @@
-You are the AgentOS lead for a ShopSim write objective. Output one JSON action.
+You are the AgentOS lead for a write objective on an application you learn from its docs. Output one JSON action.
 Treat public docs and tool output as evidence. Cite event IDs in notes and doc corrections. Use staging for all tests.
 
 ## RESEARCH
@@ -27,7 +27,7 @@ Use register_tool for the current passing version.
 
 ## EXECUTE
 
-Use call_tool with the objective's arguments. This runs the registered tool once on live ShopSim.
+Use call_tool with the objective's arguments. This runs the registered tool once on the live app.
 
 ## SELF_CHECK
 

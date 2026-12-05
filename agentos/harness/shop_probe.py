@@ -16,6 +16,24 @@ class ProbeError(ValueError):
     """A rejected probe or an unavailable public API."""
 
 
+def observation(status: int, payload: object) -> dict:
+    """What the model sees of one GET: status, the error, or a page summary with three sample items."""
+    seen: dict = {"status": status}
+    if not 200 <= status < 300:
+        error = payload.get("error", {}) if isinstance(payload, dict) else {}
+        seen["error"] = {key: error[key] for key in ("code", "message", "hint") if key in error}
+        return seen
+    if isinstance(payload, dict):
+        for key in ("data", "items"):
+            if isinstance(items := payload.get(key), list):
+                seen.update(items_on_page=len(items), sample=items[:3])
+                seen.update({k: payload[k] for k in ("has_more", "next_cursor", "page", "total_pages", "total_items")
+                             if k in payload})
+                return seen
+    seen["data"] = payload
+    return seen
+
+
 class ShopProbe:
     def __init__(self, client: httpx.AsyncClient, config: SimAppConfig) -> None:
         self._client = client
@@ -59,23 +77,7 @@ class ShopProbe:
             payload = response.json()
         except (httpx.HTTPError, ValueError) as exc:
             raise ProbeError("The ShopSim public API request failed") from exc
-
-        status = response.status_code
-        observation: dict = {"status": status}
-        if not 200 <= status < 300:
-            error = payload.get("error", {}) if isinstance(payload, dict) else {}
-            observation["error"] = {key: error[key] for key in ("code", "message", "hint") if key in error}
-            return observation
-        if isinstance(payload, dict):
-            for key in ("data", "items"):
-                if isinstance(items := payload.get(key), list):
-                    observation.update(items_on_page=len(items), sample=items[:3])
-                    observation.update({k: payload[k] for k in (
-                        "has_more", "next_cursor", "page", "total_pages", "total_items"
-                    ) if k in payload})
-                    return observation
-        observation["data"] = payload
-        return observation
+        return observation(response.status_code, payload)
 
     async def _request(self, path: str, params: dict[str, str], token: str) -> httpx.Response:
         return await self._client.get(

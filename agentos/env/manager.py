@@ -20,7 +20,7 @@ Everything carries the label `agentos.session=<id>`; teardown removes all of it 
 
 from __future__ import annotations
 
-from typing import Literal, Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
 
@@ -35,6 +35,8 @@ class AppRequest(BaseModel):
     app: str = "shopsim"
     seed: int = 42
     version: Literal["v1", "v2"] = "v1"
+    # FactorySim: faults/ticks replayed at launch and on every reset (the objective's public `scenario`)
+    scenario: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class AgentRequest(BaseModel):

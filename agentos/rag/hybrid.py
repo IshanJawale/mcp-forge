@@ -19,6 +19,7 @@ from typing import Protocol
 import numpy as np
 from rank_bm25 import BM25Okapi
 
+from agentos.apps import app_profile
 from agentos.events import Event
 from agentos.rag.chunking import load_docs
 from agentos.rag.corrections import Correction, CorrectionsStore, check_correction
@@ -81,7 +82,7 @@ class HybridDocs:
         without it every correction is rejected. `store` may be shared across objectives for the
         opt-in reuse experiment; by default each index has its own (PLAN §12.2)."""
         self.app = app
-        self.chunks = load_docs((root or DOCS_ROOT) / app)
+        self.chunks = load_docs(root / app if root is not None else app_profile(app).docs_dir)
         self._by_id = {c.chunk_id: c for c in self.chunks}
         self._bm25 = BM25Okapi([tokenize(_doc_text(c)) for c in self.chunks])
         self._embedder = embedder or FastEmbedder()

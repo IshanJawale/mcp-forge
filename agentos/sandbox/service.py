@@ -173,10 +173,11 @@ def main(argv: list[str] | None = None) -> None:
         hooks = StagingHooks(SimEnv(args.staging_url, admin_url, admin_token))
         reset_hook, changes_hook = hooks.reset, hooks.changes
 
+    key = {"api_key": k} if (k := os.environ.get("APP_API_KEY")) else {}  # the app's fake task credential
     staging = SandboxBroker(BrokerConfig(role="staging", network=args.network, app_base_url=args.staging_url,
-                                         image=args.image), reset_staging=reset_hook, staging_changes=changes_hook)
+                                         image=args.image, **key), reset_staging=reset_hook, staging_changes=changes_hook)
     live = SandboxBroker(BrokerConfig(role="live", network=args.network, app_base_url=args.live_url,
-                                      image=args.image))
+                                      image=args.image, **key))
     import uvicorn
 
     uvicorn.run(create_app(args.session, staging, live), host=args.host, port=args.port)

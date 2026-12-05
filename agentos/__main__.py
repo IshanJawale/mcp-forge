@@ -10,13 +10,14 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import httpx
-import yaml
 from pydantic import ValidationError
 
+from agentos.apps import app_profile, find_objective
 from agentos.builder.sandboxed import SandboxWorkbench
 from agentos.builder.static_checks import check_slot
 from agentos.controller import LLMDecider
 from agentos.events import EventBus, JsonlSink
+from agentos.harness.factory_probe import FactoryProbe
 from agentos.harness.readonly import AnswerObjective, ReadOnlyHarness
 from agentos.harness.session import RunBudget
 from agentos.harness.shop_probe import ShopProbe
@@ -33,12 +34,16 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _load_objective(objective_id: str) -> AnswerObjective | ActionObjective:
-    catalogue = yaml.safe_load((ROOT / "simapp/objectives/shopsim.yaml").read_text(encoding="utf-8"))
-    for entry in catalogue["objectives"]:
-        if entry["id"] == objective_id:
-            objective_model = AnswerObjective if entry["kind"] == "answer" else ActionObjective
-            return objective_model.model_validate(entry)
-    raise ValueError(f"Unknown ShopSim objective: {objective_id}")
+    _, entry = find_objective(objective_id)
+    objective_model = AnswerObjective if entry["kind"] == "answer" else ActionObjective
+    return objective_model.model_validate(entry)
+
+
+def _probe(app: str, http: httpx.AsyncClient, version: str) -> ShopProbe | FactoryProbe:
+    """The GET-only public-API probe for the objective's app."""
+    if app == "factorysim":
+        return FactoryProbe(http, app_profile(app).api_key)
+    return ShopProbe(http, SimAppConfig(version=version))
 
 
 def load_objective(objective_id: str) -> AnswerObjective:
@@ -61,6 +66,7 @@ def _app_origin(value: str) -> str:
 
 async def _run(args: argparse.Namespace) -> int:
     objective = _load_objective(args.objective)
+    app, _ = find_objective(args.objective)
     config = ModelsConfig.load(args.models)
     if args.model not in config.models:
         raise ValueError(f"Model key is absent from {args.models}: {args.model}")
@@ -106,11 +112,11 @@ async def _run(args: argparse.Namespace) -> int:
     escalation = ((args.escalation_model, LLMClient(config, args.escalation_model, events=events))
                   if args.escalation_model else None)
     async with httpx.AsyncClient(base_url=args.app_url, trust_env=False, timeout=10) as http:
-        probe = ShopProbe(http, SimAppConfig(version=args.version))
-        docs = (HybridDocs(evidence=evidence.get, version=args.version) if args.docs == "hybrid"
+        probe = _probe(app, http, args.version)
+        docs = (HybridDocs(app, evidence=evidence.get, version=args.version) if args.docs == "hybrid"
                 else FakeDocs(evidence_check=lambda *_: False))
         if args.harness == "naive":
-            outcome = await NaiveHarness(llm, docs, probe, events, corpus=ROOT / "simapp" / "docs" / "shopsim",
+            outcome = await NaiveHarness(llm, docs, probe, events, corpus=app_profile(app).docs_dir,
                                          budget=budget, workbench=workbench).run(objective)
         elif isinstance(objective, AnswerObjective):
             outcome = await ReadOnlyHarness(llm, docs, probe, events, budget=budget).run(objective)
@@ -123,10 +129,10 @@ async def _run(args: argparse.Namespace) -> int:
 
             outcome = await WriteHarness(
                 llm, docs, probe, workbench, events, budget=budget, registry=Registry(registry_path), model_name=args.model,
-                run_config={"docs": args.docs, "app_version": args.version, "decision_model": args.decision_model,
+                run_config={"app": app, "docs": args.docs, "app_version": args.version, "decision_model": args.decision_model,
                             "research_subagents": args.research_subagents, "escalation_model": args.escalation_model},
                 decider=decider, research_model_for=research_model_for,
-                research_probe_for=lambda: ShopProbe(http, SimAppConfig(version=args.version)), escalation=escalation,
+                research_probe_for=lambda: _probe(app, http, args.version), escalation=escalation,
             ).run(objective)
     print(json.dumps({
         "objective": objective.id,

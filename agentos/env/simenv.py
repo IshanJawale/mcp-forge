@@ -82,6 +82,13 @@ def expected_snapshot_hash(seed: int) -> str:
     return snapshot_hash(SimState(SimAppConfig(seed=seed)).snapshot())
 
 
+@lru_cache(maxsize=16)
+def _expected_app_hash(app: str, seed: int, scenario_json: str) -> str:
+    from agentos.apps import expected_snapshot_hash as app_hash
+
+    return app_hash(app, seed, json.loads(scenario_json))
+
+
 # ---------------------------------------------------------------------- SimEnv
 class SimEnv:
     def __init__(
@@ -192,10 +199,18 @@ class SimEnv:
 
     # -------------------------------------------------------------- trial lifecycle
     async def clean_start(self, seed: int | None = None) -> CleanStart:
-        """Verify the app is exactly a fresh seed: DB hash matches and no request has been served."""
-        seed = (await self.config())["seed"] if seed is None else seed
+        """Verify the app is exactly a fresh seed: DB hash matches and no request has been served.
+
+        The app (`app` in /admin/config, ShopSim when absent) decides the expected state; FactorySim's also
+        depends on the fault scenario recorded in its config.
+        """
+        cfg = await self.config()
+        seed = cfg["seed"] if seed is None else seed
+        app, scenario = cfg.get("app", "shopsim"), cfg.get("scenario") or []
         snap, st = await self.snapshot(), await self.stats()
-        got, want = snapshot_hash(snap), expected_snapshot_hash(seed)
+        got = snapshot_hash(snap)
+        want = (expected_snapshot_hash(seed) if app == "shopsim"
+                else _expected_app_hash(app, seed, json.dumps(scenario, sort_keys=True)))
         nonzero = {k: v for k, v in {**st.stats, **st.flaky_counts}.items() if v}
         problems = []
         if got != want:
@@ -214,11 +229,24 @@ class SimEnv:
         self._baseline = await self.snapshot()
         return snapshot_hash(self._baseline)
 
-    async def verify(self, objective_id: str, answer: Any = None) -> VerifierResult:
+    async def set_scenario(self, scenario: list[dict[str, Any]]) -> None:
+        """Set a simulated plant's fault scenario; the next reset replays it (FactorySim admin API)."""
+        await self._admin_call("POST", "/admin/scenario", json={"scenario": scenario})
+
+    async def tick(self, steps: int) -> None:
+        """Advance a simulated app's clock by `steps` ticks (FactorySim admin API; control plane only)."""
+        while steps > 0:
+            await self._admin_call("POST", "/admin/tick", json={"steps": min(steps, 200)})
+            steps -= 200
+
+    async def verify(self, objective_id: str, answer: Any = None, *, settle_ticks: int = 0) -> VerifierResult:
+        """Run the injected verifier on (baseline, now). `settle_ticks` first lets a simulated plant react."""
         if self._verifier is None:
             raise SimEnvError("no_verifier", "no verifier injected (the control plane passes hidden's verify)")
         if self._baseline is None:
             raise SimEnvError("no_baseline", "call begin() before the run so the verifier has a 'before' snapshot")
+        if settle_ticks:
+            await self.tick(settle_ticks)
         result = self._verifier(objective_id, self._baseline, await self.snapshot(), answer)
         self._emit("verifier.result", {"objective_id": objective_id, "success": result.success,
                                        "score": result.score})

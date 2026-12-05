@@ -33,6 +33,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ValidationError
 
+from agentos.apps import app_profile, load_objectives
 from agentos.env.manager import (
     MARKABLE,
     AgentRequest,
@@ -134,9 +135,11 @@ class DockerEnvManager:
         llm_containers: dict[str, str] | None = None,  # network alias -> running container name
         docker_socket: str = "/var/run/docker.sock",
         results_dir: Path = Path("data/runs"),
+        app_images: dict[str, str] | None = None,  # app -> server image; default agentos.apps (ShopSim: simapp_image)
     ) -> None:
         self._docker = docker
         self._simapp_image = simapp_image
+        self._app_images = {"shopsim": simapp_image, **(app_images or {})}
         self._sandbox_image = sandbox_image
         self._ready_timeout_s = ready_timeout_s
         self._id_factory = id_factory or (lambda: "e" + uuid4().hex[:10])
@@ -223,7 +226,7 @@ class DockerEnvManager:
             "--network", _ctrl_net(rec.env_id), "--network-alias", f"simapp-{role}-admin",
             "-p", "127.0.0.1::8000", "-p", "127.0.0.1::9000",
             "-e", f"SIMAPP_ADMIN_TOKEN={rec.token}",
-            self._simapp_image, "serve", "--host", "0.0.0.0", "--admin-host", f"simapp-{role}-admin",  # nosec B104  # binds inside the app container; host ports are 127.0.0.1 only
+            self._app_image(rec.app.app), "serve", "--host", "0.0.0.0", "--admin-host", f"simapp-{role}-admin",  # nosec B104  # binds inside the app container; host ports are 127.0.0.1 only
             "--role", role, "--seed", str(rec.app.seed), "--version", rec.app.version,
         ])
         await self._step(f"connect {role}", ["network", "connect", "--alias", f"simapp-{role}",
@@ -270,7 +273,11 @@ class DockerEnvManager:
         return self._status(rec, await self._containers(rec.env_id))
 
     # ------------------------------------------------------------------ EnvManager
+    def _app_image(self, app: str) -> str:
+        return self._app_images.get(app) or app_profile(app).image
+
     async def launch_app(self, request: AppRequest) -> EnvStatus:
+        app_profile(request.app)  # unknown apps fail before any container starts
         env_id = self._id_factory()
         if not _ID.match(env_id):
             raise ValueError(f"environment id {env_id!r} must match {_ID.pattern}")
@@ -290,6 +297,9 @@ class DockerEnvManager:
                 admin = await self._host_port(env_id, role, 9000)
                 rec.simenvs[role] = self._simenv_factory(f"http://127.0.0.1:{public}",
                                                          f"http://127.0.0.1:{admin}", rec.token)
+                if request.scenario:  # both roles start from the same faulted plant
+                    await rec.simenvs[role].set_scenario(request.scenario)
+                    await rec.simenvs[role].reset()
             reports = {role: await rec.simenvs[role].clean_start() for role in _ROLES}
             problems = [f"{role}: {p}" for role, report in reports.items() for p in report.problems]
             if not all(report.ok for report in reports.values()):
@@ -328,6 +338,7 @@ class DockerEnvManager:
                 "--network", _ctrl_net(env_id), *hardened, "--user", "0:0",
                 "-v", f"{self._docker_socket}:/var/run/docker.sock",
                 "-e", f"SIMAPP_ADMIN_TOKEN={rec.token}", "-e", "STAGING_ADMIN_URL=http://simapp-staging-admin:9000",
+                "-e", f"APP_API_KEY={app_profile(rec.app.app).api_key}",  # the app's fake task credential
                 self._broker_image, "python", "-m", "agentos.sandbox.service", "--session", env_id,
                 "--network", _sim_net(env_id), "--port", str(BROKER_PORT), "--image", self._sandbox_image,
             ])
@@ -380,6 +391,8 @@ class DockerEnvManager:
             raise EnvError("bad_state", f"cannot run an objective in state {rec.state}")
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,80}", objective_id):
             raise EnvError("bad_objective", f"objective id {objective_id!r} is not a plain id")
+        if objective_id not in load_objectives(rec.app.app):
+            raise EnvError("bad_objective", f"{objective_id} is not a {app_profile(rec.app.app).title} objective")
         model = model or (rec.agent.model if rec.agent else "builder-small")
         if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,40}", model):
             raise EnvError("bad_model", f"model key {model!r} is not a plain key")
@@ -531,7 +544,8 @@ class DockerEnvManager:
         """A Sandbox Broker on this session's sim network. Staging resets go through StagingHooks."""
         self._get(env_id)
         config = BrokerConfig(role=role, network=_sim_net(env_id), app_base_url=f"http://simapp-{role}:8000",
-                              image=self._sandbox_image, expose_on_host=expose_on_host)
+                              image=self._sandbox_image, expose_on_host=expose_on_host,
+                              api_key=app_profile(self._get(env_id).app.app).api_key)
         if role == "live":
             return SandboxBroker(config, docker=self._docker)
         hooks = StagingHooks(self.simenv(env_id, "staging"))

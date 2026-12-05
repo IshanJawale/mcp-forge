@@ -9,15 +9,19 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from agentos.apps import find_objective
 from agentos.env.docker_manager import DockerEnvManager
 from agentos.env.manager import AgentRequest, AppRequest
 from experiments.grid import HarnessConfig, Trial, TrialResult
-from simapp.objectives import load_objectives
 
 
 def _hidden_verify(objective_id: str, before: Any, after: Any, answer: Any = None) -> Any:
-    from hidden.shopsim.objectives import verify  # experiments may import hidden; agentos never does
-
+    """The deterministic hidden verifier of the objective's app (experiments may import hidden; agentos never)."""
+    app, _ = find_objective(objective_id)
+    if app == "factorysim":
+        from hidden.factorysim.objectives import verify
+    else:
+        from hidden.shopsim.objectives import verify
     return verify(objective_id, before, after, answer)
 
 
@@ -43,7 +47,9 @@ class DockerExecutor:
         res = TrialResult(trial=trial, status="ERROR")
         mgr, env, step = self._mgr, None, "launch_app"
         try:
-            st = await mgr.launch_app(AppRequest(seed=trial.seed, version=trial.app_version))
+            app, entry = find_objective(trial.objective)
+            st = await mgr.launch_app(AppRequest(app=app, seed=trial.seed, version=trial.app_version,
+                                                 scenario=entry.get("scenario", [])))
             env = st.env_id
             if st.state == "ERROR":
                 raise RuntimeError(st.error or "launch failed")
@@ -55,7 +61,7 @@ class DockerExecutor:
             step = "snapshot_before"
             before = await mgr.simenv(env, "live").snapshot()
             step = "run_objective"
-            is_write = load_objectives()[trial.objective]["kind"] == "action"
+            is_write = entry["kind"] == "action"
             run = await mgr.run_objective(env, trial.objective, model=config.model, mode=config.harness,
                                           decision_model=is_write and config.controller == "llm",
                                           research_subagents=is_write and config.subagents)
@@ -68,6 +74,8 @@ class DockerExecutor:
             if run.error:
                 raise RuntimeError(run.error)
             step = "verify"
+            if settle := int(entry.get("settle_ticks", 0)):  # FactorySim: let the plant react before judging
+                await mgr.simenv(env, "live").tick(settle)
             after = await mgr.simenv(env, "live").snapshot()
             v = self._verify(trial.objective, before, after, run.answer)
             res.verifier, res.partial_score = v.model_dump(), v.score

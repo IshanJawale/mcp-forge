@@ -20,11 +20,11 @@ from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, JsonValue
 
 from agentos.api.factory import FactoryControlHub, mount_factory_routes
+from agentos.apps import APPS, AppProfile, load_objectives
 from agentos.env.manager import AgentRequest, AppRequest, ContainerRole, EnvError, EnvManager
 from agentos.events import Event, EventType
 from agentos.rag.chunking import load_docs
 from agentos.registry import Registry, RegistryError
-from simapp.objectives import load_objectives
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCS_ROOT = ROOT / "simapp" / "docs" / "shopsim"
@@ -217,26 +217,30 @@ def create_app(
 
         return StreamingResponse(send(), media_type="text/event-stream")
 
+    def profile(app_id: str) -> AppProfile:
+        if app_id not in APPS:
+            raise HTTPException(404, "Unknown app")
+        return APPS[app_id]
+
     @app.get("/apps")
     def apps():
-        return [{"id": "shopsim", "name": "ShopSim", "versions": ["v1", "v2"]}]
+        return [{"id": p.name, "name": p.title, "versions": ["v1", "v2"] if p.name == "shopsim" else ["v1"]}
+                for p in APPS.values() if p.objectives_file.exists()]
 
     @app.get("/apps/{app_id}/objectives")
     def objectives(app_id: str):
-        if app_id != "shopsim":
-            raise HTTPException(404, "Unknown app")
-        return list(load_objectives("shopsim").values())
+        profile(app_id)
+        return list(load_objectives(app_id).values())
 
     @app.get("/apps/{app_id}/docs")
     def docs(app_id: str):
-        if app_id != "shopsim":
-            raise HTTPException(404, "Unknown app")
-        return sorted({chunk.page for chunk in load_docs(DOCS_ROOT)})
+        return sorted({chunk.page for chunk in load_docs(profile(app_id).docs_dir)})
 
     @app.get("/apps/{app_id}/docs/{page:path}", response_class=PlainTextResponse)
     def doc(app_id: str, page: str):
-        path = (DOCS_ROOT / page).resolve()
-        if app_id != "shopsim" or not path.is_relative_to(DOCS_ROOT.resolve()) or path.suffix != ".md" or not path.is_file():
+        root = profile(app_id).docs_dir.resolve()
+        path = (root / page).resolve()
+        if not path.is_relative_to(root) or path.suffix != ".md" or not path.is_file():
             raise HTTPException(404, "Unknown public documentation page")
         return path.read_text(encoding="utf-8")
 

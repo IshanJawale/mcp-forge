@@ -11,12 +11,12 @@ from uuid import UUID
 import uvicorn
 
 from agentos.api import ROOT, OperatorResult, create_app
+from agentos.apps import find_objective
 from agentos.env.docker_manager import DockerEnvManager
 from agentos.env.fake_manager import FakeEnvManager
 from agentos.events import Event
 from experiments.executors import _hidden_verify
 from experiments.grid import load_configs
-from simapp.objectives import load_objectives
 
 FIXTURES = ROOT / "tests" / "fixtures" / "llm"
 
@@ -53,7 +53,8 @@ def build_app(data_dir: Path, *, replay_demo: bool = False):
     async def run(request, session_id: UUID, emit):
         state = await manager.status(request.env_id)
         config = configs.get(state.agent.config) if state.agent else None
-        is_write = load_objectives()[request.objective_id]["kind"] == "action"
+        _, entry = find_objective(request.objective_id)
+        is_write = entry["kind"] == "action"
         env = manager.simenv(request.env_id, "live")
         before = await env.snapshot()
         outcome = await manager.run_objective(
@@ -67,6 +68,8 @@ def build_app(data_dir: Path, *, replay_demo: bool = False):
                 emit(Event.model_validate_json(line))
         if outcome.error or outcome.status is None:
             raise RuntimeError(outcome.error or "The isolated harness returned no outcome")
+        if settle := int(entry.get("settle_ticks", 0)):  # FactorySim: let the plant react before judging
+            await env.tick(settle)
         after = await env.snapshot()
         verdict = _hidden_verify(request.objective_id, before, after, outcome.answer)
         manager.mark(request.env_id, "VERIFIED")
