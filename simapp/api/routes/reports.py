@@ -25,7 +25,7 @@ async def sales_report(ctx: Ctx = Depends(api_ctx)):
                "WHERE o.status = 'DELIVERED' AND o.placed_at >= ? AND o.placed_at < ? GROUP BY p.category")
     else:
         col = {"city": "shipping_city", "payment_method": "payment_method", "courier": "courier"}[group]
-        sql = (f"SELECT {col} AS key, COUNT(*) AS orders, SUM(total) AS revenue FROM orders "
+        sql = (f"SELECT {col} AS key, COUNT(*) AS orders, SUM(total) AS revenue FROM orders "  # nosec B608  # column comes from a fixed map after an allowlist check
                f"WHERE status = 'DELIVERED' AND placed_at >= ? AND placed_at < ? GROUP BY {col}")
     rows = ctx.conn.execute(sql + " ORDER BY revenue DESC, key", (lo, hi)).fetchall()
     return {

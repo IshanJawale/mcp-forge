@@ -158,7 +158,7 @@ def format_id(table: str, number: int) -> str:
 def next_id(conn: sqlite3.Connection, table: str) -> str:
     """Next sequential ID for a table (IDs are zero-padded so MAX() sorts correctly)."""
     prefix, _ = ID_FORMATS[table]
-    row = conn.execute(f"SELECT MAX(id) AS m FROM {table}").fetchone()
+    row = conn.execute(f"SELECT MAX(id) AS m FROM {table}").fetchone()  # nosec B608  # table is a key of ID_FORMATS
     current = int(row["m"][len(prefix):]) if row["m"] else 0
     return format_id(table, current + 1)
 
@@ -167,6 +167,6 @@ def snapshot(conn: sqlite3.Connection) -> dict[str, dict[str, dict]]:
     """Full dump: table -> primary-key string -> row dict."""
     out: dict[str, dict[str, dict]] = {}
     for table, pk_cols in PRIMARY_KEYS.items():
-        rows = conn.execute(f"SELECT * FROM {table}").fetchall()
+        rows = conn.execute(f"SELECT * FROM {table}").fetchall()  # nosec B608  # table is a key of PRIMARY_KEYS
         out[table] = {"|".join(str(r[c]) for c in pk_cols): dict(r) for r in rows}
     return out

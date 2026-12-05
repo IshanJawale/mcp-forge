@@ -121,7 +121,7 @@ async def docker_cli(args: list[str], timeout: float = 60.0) -> tuple[int, str, 
 
 def sandbox_profile(config: BrokerConfig) -> list[str]:
     """The fixed hardening flags (PLAN §14.2). Same for every tool; not configurable per request."""
-    return ["--read-only", "--tmpfs", f"/tmp:size={config.tmp_size}", "--memory", config.memory,
+    return ["--read-only", "--tmpfs", f"/tmp:size={config.tmp_size}", "--memory", config.memory,  # nosec B108  # a tmpfs mount flag for the sandbox, not a host temp file
             "--cpus", config.cpus, "--pids-limit", str(config.pids_limit), "--cap-drop", "ALL",
             "--security-opt", "no-new-privileges", "--user", "10001:10001"]
 

@@ -261,9 +261,9 @@ class Ctx:
                   mapper: Callable[[Any], dict]) -> dict:
         page = q.int("page", minimum=1) or 1
         per_page = min(q.int("per_page", minimum=1) or self.cfg.page_size_default, self.cfg.page_size_max)
-        total = self.conn.execute(f"SELECT COUNT(*) AS n FROM {table_sql}{where.sql()}", where.params).fetchone()["n"]
+        total = self.conn.execute(f"SELECT COUNT(*) AS n FROM {table_sql}{where.sql()}", where.params).fetchone()["n"]  # nosec B608  # table/where SQL comes from code; values are bound
         rows = self.conn.execute(
-            f"SELECT * FROM {table_sql}{where.sql()} ORDER BY {order_by} LIMIT ? OFFSET ?",
+            f"SELECT * FROM {table_sql}{where.sql()} ORDER BY {order_by} LIMIT ? OFFSET ?",  # nosec B608  # table/order SQL comes from code; values are bound
             [*where.params, per_page, (page - 1) * per_page],
         ).fetchall()
         return {"items": [mapper(r) for r in rows], "page": page, "per_page": per_page,
