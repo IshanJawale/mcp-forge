@@ -1,6 +1,6 @@
-# AgentOS — Agent Specifications
+# FORGE — Agent Specifications
 
-This file specifies the **runtime agents** inside the AgentOS harness: the lead agent, the subagent archetypes, the Decision LLM controller, and the naive baseline. It also covers the action schema they all share, prompt skeletons, and rules. The architecture is in [PLAN.md](PLAN.md); § numbers below refer to it. Repo working rules for coding assistants are in [CLAUDE.md](CLAUDE.md).
+This file specifies the **runtime agents** inside the FORGE harness: the lead agent, the subagent archetypes, the Decision LLM controller, and the naive baseline. It also covers the action schema they all share, prompt skeletons, and rules. The architecture is in [PLAN.md](PLAN.md); § numbers below refer to it. Repo working rules for coding assistants are in [CLAUDE.md](CLAUDE.md).
 
 The default models are small (~0.8B). Every design choice here aims to keep the model's job **small, structured and checkable**.
 
@@ -101,7 +101,7 @@ Observations are normalised and short:
 
 Prompt skeleton (kept under ~600 tokens; filled by the context manager):
 ```
-You are the lead agent of AgentOS. You complete the OBJECTIVE on an app you have never seen,
+You are the lead agent of FORGE. You complete the OBJECTIVE on an app you have never seen,
 by building an MCP tool. You may only learn about the app from its DOCS and GET probes.
 Writes to the app happen only through a tool you build, test and register.
 

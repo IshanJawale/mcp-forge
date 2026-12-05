@@ -210,11 +210,11 @@ The poster draft and PLAN.md mostly agree. The differences, and what this propos
 | "Master orchestrator" | lead agent + controller (§9, §11) | same thing; use "lead agent (orchestrator)" so both terms connect |
 | Domain subagents: Maintenance, Production, Inventory, Quality, Energy | archetypes: `researcher`, `builder`, `test_writer`, `debugger` (CLAUDE.md requires these terms) | keep the archetypes. A domain is the **scope** of a researcher (`researcher`, scope `docs:maintenance,machines`). The poster can label them "researcher · maintenance" |
 | "Required tool available? Yes → use it" | registry starts empty each trial (§14.1); reuse only via `carry_over` | add a demo config with **starter read tools** (`get_machine_status`, `get_inventory`, `get_schedule`) carried over; experiments keep the empty registry by default |
-| MCP Forge | Tool Builder (§13) | pick one name everywhere; "MCP Forge" is fine as the public name |
+| MCP Forge | Tool Builder (§13) | the project is now called **FORGE**, so call the component the **Tool Builder**; then "Forge" always means the whole system |
 | LLM-as-a-Judge contributes to the verdict | verifier only, LLM-free | judge as a secondary, reported signal only (§6.1) |
 | "Minimise energy consumption" | — | a hard energy budget the verifier can check (§4) |
 | RQ5: semantic vs deterministic evaluation | RQ5: self-healing after v2 | keep self-healing; add judge–verifier agreement as RQ6 or fold it into RQ4's evaluation |
-| "Self-extending multi-agent framework", general purpose | small local models + harness (RQ1–RQ2) | compatible: the framework is the contribution, and the small-model question is the experiment. Keep the hypothesis on the poster |
+| Title "AgentOS: A Self-Extending Multi-Agent Framework", general purpose | small local models + harness (RQ1–RQ2) | the poster title becomes **FORGE: Autonomous Framework for Orchestration, Reasoning, Generation and Execution**. The framework is the contribution, and the small-model question is the experiment. Keep the hypothesis on the poster |
 | ShopSim not on the poster | — | fine; the poster is about the demo. The report still covers both apps |
 
 The poster's own rule stands: show the factory recovery as the **intended** scenario until a run has

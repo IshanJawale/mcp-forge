@@ -1,4 +1,4 @@
-# AgentOS dev environment (PLAN §6, §13, §15). Use the `inference` profile for the local models.
+# FORGE dev environment (PLAN §6, §13, §15). Use the `inference` profile for the local models.
 # For the demo and the experiments, the Env Manager (PLAN §17.2) creates the same isolation per
 # session (sim_/agent_/ctrl_<sid> networks) through the Docker SDK; this file is for development.
 #

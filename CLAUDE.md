@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-AgentOS (AIP-2 project) studies whether **small local models (~0.8B) can learn an unseen application from its docs and build their own MCP tools**. A fake app (SimApp) runs in Docker with an API, docs (the RAG base) and realistic traps. Our from-scratch harness drives the model through research → spec → build → test → repair → execute. The model can start parallel subagents, and a local Decision LLM controls the workflow. A hidden verifier checks the app's database. We compare ~0.8B vs 7–9B, with and without the harness.
+FORGE (Autonomous Framework for Orchestration, Reasoning, Generation and Execution; AIP-2 project, formerly AgentOS) studies whether **small local models (~0.8B) can learn an unseen application from its docs and build their own MCP tools**. A fake app (SimApp) runs in Docker with an API, docs (the RAG base) and realistic traps. Our from-scratch harness drives the model through research → spec → build → test → repair → execute. The model can start parallel subagents, and a local Decision LLM controls the workflow. A hidden verifier checks the app's database. We compare ~0.8B vs 7–9B, with and without the harness.
 
 - **[PLAN.md](PLAN.md)** is the source of truth for architecture, schemas, experiments and roadmap. Read the relevant section first, and update it in the same change when the design moves.
 - **[AGENT.md](AGENT.md)** covers the action schema, lead agent, subagent archetypes, controller and naive baseline. Read it before touching agent behaviour or prompts.
@@ -84,6 +84,7 @@ cd dashboard && npm install && npm run dev
 - All model-facing structures are Pydantic models; their JSON Schemas drive the grammars. If you change a schema, check that the grammar still compiles and that the 0.8B model still produces valid output.
 - Determinism: SimApp limits count requests, not seconds; fixed seeds everywhere; no wall-clock or randomness without a seed.
 - AppForge test seeds are not used during development.
+- Project name: **FORGE** in all prose (docs, docstrings, comments, report, poster). Code identifiers keep `agentos` (package, CLI, `AGENTOS_*` env vars, image and network names).
 - Consistent terms: phases (`RESEARCH … SUBMIT`), configs (`N-S … FSD-L`), trap IDs (`TRAP-*`), archetypes (`researcher/builder/test_writer/debugger`), decisions (`D1–D5`).
 
 ## Conventions

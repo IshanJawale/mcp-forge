@@ -1,6 +1,9 @@
-# AgentOS
+# FORGE
 
+**FORGE: Autonomous Framework for Orchestration, Reasoning, Generation and Execution.**
 Small local models that learn unseen applications from their documentation and build their own MCP tools.
+
+The project was called AgentOS until 2026-12-05. The Python package and CLI keep the name `agentos`.
 
 The end result is a web frontend: **Launch App** starts the test application in an isolated Docker
 environment, **Launch Agent** starts our agent and harness in a second isolated environment, then you

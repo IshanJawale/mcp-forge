@@ -1,4 +1,7 @@
-# AgentOS — Project Plan
+# FORGE — Project Plan
+
+**FORGE: Autonomous Framework for Orchestration, Reasoning, Generation and Execution** (formerly
+AgentOS; the code package keeps the name `agentos`).
 
 > **Small local models that read an unfamiliar application's documentation, build their own MCP tools, break them, and fix them.**
 > A from-scratch agent harness lets a ~0.8B model learn an application it has never seen, decide when to run subagents in parallel, build MCP tools, debug them against realistic failures, and complete the objective, all inside a reproducible Docker environment.
@@ -83,7 +86,7 @@ Agentic systems are capped by the tools developers have already built. They fail
 
 ## 3. How course concepts are used
 
-| Concept | Role in AgentOS | Evidence it matters |
+| Concept | Role in FORGE | Evidence it matters |
 |---|---|---|
 | **MCP** | Every tool the agent builds is a standard MCP server (SDK 2.x `MCPServer`, formerly FastMCP), called through a real MCP client | The generated tools work in any MCP client |
 | **Multi-agent systems** | Lead agent plus subagents it starts itself (researcher, builder, test writer, debugger), run in parallel | RQ3: subagents on vs off |
@@ -594,7 +597,7 @@ These are Docker integration tests (`-m docker`). They gate every Env Manager ch
 | Decision controller | Llama 3.2 1B Instruct, GGUF Q8_0 (alt: Llama 3.2 3B Instruct) | llama.cpp, its own `llm-decider` container | on the GPU with the 0.8B builder, on the CPU with the 7–9B builder |
 | Decision model (extension, §11.4) | Laya (~421M ModernBERT-large + decision head), fine-tuned on our decision points | onnxruntime on CPU, in-process | CPU, any profile; training on the RTX 5060 |
 
-**Local-only policy.** AgentOS uses **no paid or frontier LLM APIs**. There is no API spend and no API keys. Every model is an open-weight checkpoint served by llama.cpp on the laptop. Cost is controlled with compute budgets instead:
+**Local-only policy.** FORGE uses **no paid or frontier LLM APIs**. There is no API spend and no API keys. Every model is an open-weight checkpoint served by llama.cpp on the laptop. Cost is controlled with compute budgets instead:
 - **per run:** step, generated-token and wall-time limits (§9.5)
 - **per experiment batch:** a GPU-hour cap set in `config/experiments/*.yaml`; the runner stops when it is reached
 - **per grid batch:** 7–9B trials run one at a time; batches are resumable, so overnight runs can stop and continue
@@ -1021,7 +1024,7 @@ Tests for every component start in week 1.
 - The experimental study: scaffolding vs scale, subagents, controller, self-healing, ablations.
 
 ### 25.2 Abstract
-*AgentOS: Small Language Models That Learn Unseen Applications and Build Their Own MCP Tools*
+*FORGE: Small Language Models That Learn Unseen Applications and Build Their Own MCP Tools*
 
 Tool-using agents are typically limited to the integrations their developers provide, and strong results usually rely on large frontier models. We study whether a small local language model (~0.8B parameters) can learn an application it has never seen, from its documentation alone, and extend its own capabilities by building the tool it needs. We introduce SimApp, a reproducible Docker environment of fake applications with REST APIs, documentation, and realistic traps such as pagination, token expiry, rate limits and documentation drift, together with AppForge, a generator that creates new applications from a seed so they cannot have been memorised. Our agent harness, written from scratch, combines Pydantic-typed actions with grammar-constrained decoding, phase-restricted action spaces, documentation retrieval with a verified-corrections memory, self-directed parallel subagents, and a local decision LLM that controls the workflow. The agent writes a specification, generates a Model Context Protocol (MCP) server, tests it against a disposable staging copy of the application, diagnoses failures, and repairs the tool until it completes the objective, which a hidden database-level verifier then checks. We compare ~0.8B and 7–9B models with and without the harness, with and without subagents, and with rule-based versus LLM-based control, to measure how much engineering scaffolding can substitute for model scale.
 
