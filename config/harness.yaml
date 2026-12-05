@@ -5,3 +5,7 @@ sandbox:
   call_timeout_s: 60
   # A whole tests-as-data suite (start, cases, built-ins incl. idempotency's two reset+call rounds, stop).
   suite_timeout_s: 300
+builder:
+  # Builder code steps (one slot, plain code). At temperature 0 the 0.8B model loops on repeated lines
+  # (same import 30 times) until the token cap; a mild penalty stops that (prompt eval, TEAM I10).
+  code_repeat_penalty: 1.1

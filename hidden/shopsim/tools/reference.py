@@ -108,12 +108,13 @@ require_dmy(delivered_from, "delivered_from")
 require_dmy(delivered_to, "delivered_to")
 if late_after_days is None or late_after_days < 0:
     raise ToolError("invalid_input", "late_after_days must be 0 or more")
-total = defaultdict(int)
-late = defaultdict(int)
+total = {}
+late = {}
 params = {"status": "DELIVERED", "delivered_from": delivered_from, "delivered_to": delivered_to}
 for o in iter_cursor("/orders", params):
-    total[o["courier"]] += 1
-    late[o["courier"]] += 1 if order_delay(o) > late_after_days else 0
+    c = o["courier"]
+    total[c] = total.get(c, 0) + 1
+    late[c] = late.get(c, 0) + (1 if order_delay(o) > late_after_days else 0)
 if not total:
     raise ToolError("no_data", "no delivered orders in that period")
 share = {c: round(late[c] / total[c], 4) for c in total}

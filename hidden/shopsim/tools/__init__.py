@@ -62,7 +62,7 @@ COUNT_CUSTOMERS = (
     ToolSpec(
         tool_name="count_customers",
         server_name="shopsim",
-        description="Count customers, optionally filtered by tier (PLATINUM, GOLD, SILVER, BRONZE) and state code.",
+        description="Count customers, optionally filtered by loyalty tier (upper case) and registered state code.",
         input_schema={"type": "object", "properties": {"tier": {"type": "string"}, "state": {"type": "string"}}},
         output_schema={"type": "object", "properties": {"count": {"type": "integer"}}, "required": ["count"]},
         endpoints_used=["POST /auth/token", "POST /auth/refresh", "GET /customers"],
