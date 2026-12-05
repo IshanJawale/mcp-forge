@@ -55,7 +55,7 @@ implementation of each, then build against the fakes until we integrate.
 | `Workbench`: `write_spec`, `write_slot`, `write_tests`, `run_tests -> TestReport`, `register`, `call_tool` | `agentos/builder/` | Ishan | `FakeWorkbench` (scripted reports, same rules as the real one via `ToolLedger`) ✅ |
 | `SimEnv`: `reset`, `snapshot`, `set_version`, `probe_get`, `verify` | `agentos/env/` | Ishan | thin wrapper over the admin API (already exists) |
 | *By week 3:* `check_slot(tool, slot, code) -> list[StaticFinding]` and the `Registry` interface | `agentos/sandbox/`, `agentos/registry/` | Soham | stub that returns no findings / in-memory registry |
-| *By week 5:* `EnvManager`: `launch_app`, `launch_agent`, `status`, `logs`, `set_version`, `teardown` | `agentos/env/manager.py` | Ishan | `FakeEnvManager` (instant "ready", canned logs), so the Control API and launch screen can be built first |
+| *By week 5:* `EnvManager`: `launch_app`, `launch_agent`, `status`, `logs`, `set_version`, `teardown` ✅ (+ `mark`, `list`) | `agentos/env/manager.py` | Ishan | `FakeEnvManager` (instant "ready", canned logs), so the Control API and launch screen can be built first |
 
 **Rules for shared files:**
 - `agentos/schemas/` is co-owned. Either of us can change and merge it, but the PR must say what changed and
