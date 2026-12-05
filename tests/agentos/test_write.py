@@ -1,0 +1,201 @@
+"""Exercise the write lifecycle with the team's Workbench contract and scripted replies."""
+
+import asyncio
+import json
+import os
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+from agentos.builder.fake import FakeWorkbench, fail_report, pass_report
+from agentos.events import EventBus
+from agentos.harness.context import ContextLimits, write_messages
+from agentos.harness.write import ActionObjective, WriteBudget, WriteHarness
+from agentos.llm import FakeLLM, LLMClient, LLMResult, ModelsConfig
+from agentos.rag.corrections import EvidenceLog, check_correction
+from agentos.rag.fake import FakeDocs
+from agentos.rag.index import Chunk
+from agentos.schemas.actions import Phase, parse_write_action, write_action_schema
+from agentos.schemas.tools import ToolError
+
+TOOL = "refund_delayed"
+OBJECTIVE = ActionObjective(id="shopsim-delay-compensation", task="Compensate eligible late deliveries.")
+PROBE = {"type": "api_probe", "path": "/refunds", "params": {}}
+TESTS = [
+    {"name": "eligible", "args": {}, "expect": {"kind": "ok"}},
+    {"name": "repeatable", "args": {}, "expect": {"kind": "idempotent"}},
+    {"name": "count_all", "args": {}, "expect": {"kind": "count", "path": "refunded", "op": ">=", "value": 2}},
+]
+
+
+class PublicProbe:
+    async def get(self, path: str, params: dict[str, str]) -> dict:
+        assert path == "/refunds"
+        return {"status": 200, "items_on_page": 2, "has_more": False}
+
+
+def build_actions():
+    return [
+        {"type": "search_docs", "query": "refunds and idempotency"},
+        PROBE,
+        {"type": "start_spec"},
+        {"type": "write_spec", "spec": {
+            "tool_name": TOOL, "server_name": "shopsim", "description": "Refund delayed orders",
+            "input_schema": {"type": "object"}, "output_schema": {"type": "object"},
+            "endpoints_used": ["POST /refunds"], "examples": [
+                {"description": "First call", "args": {}}, {"description": "Repeat call", "args": {}},
+            ],
+        }},
+        {"type": "write_code", "tool": TOOL, "slot": "tool_body", "content": "return {'refunded': 1}"},
+        {"type": "write_tests", "tool": TOOL, "cases": TESTS},
+        {"type": "start_tests"},
+        {"type": "run_tests", "tool": TOOL},
+    ]
+
+
+def run_script(actions, workbench, **kwargs):
+    events = []
+    model = FakeLLM(LLMResult(text=json.dumps(action), model="script", completion_tokens=1) for action in actions)
+    outcome = asyncio.run(WriteHarness(
+        model, FakeDocs(), PublicProbe(), workbench, EventBus(uuid4(), events.append), **kwargs,
+    ).run(OBJECTIVE))
+    return outcome, events
+
+
+def test_failed_test_requires_a_code_repair_before_execution():
+    wb = FakeWorkbench(
+        test_reports={TOOL: [
+            fail_report("count_all", "expected 2, got 1", passing=("eligible", "repeatable")),
+            pass_report("eligible", "repeatable", "count_all"),
+        ]},
+        call_results={TOOL: [{"refunded": 2}]},
+    )
+    outcome, events = run_script([
+        *build_actions(),
+        {"type": "start_tests"},
+        {"type": "write_tests", "tool": TOOL, "cases": TESTS[:2]},
+        {"type": "write_code", "tool": TOOL, "slot": "tool_body", "content": "return {'refunded': 2}"},
+        {"type": "start_tests"},
+        {"type": "run_tests", "tool": TOOL},
+        {"type": "register_tool", "tool": TOOL},
+        {"type": "call_tool", "tool": TOOL, "args": {}},
+        PROBE,
+        {"type": "submit", "summary": "Compensation complete", "self_check": "Checked refund records"},
+    ], wb)
+    assert outcome.status == "submitted"
+    assert outcome.tools_built == [f"{TOOL}@0.1.1"]
+    assert wb.calls == [(TOOL, {}, "live")]
+    reports = [event.payload for event in events if event.type == "tool.test_run"]
+    assert [r["passed"] for r in reports] == [False, True]
+    assert [r["version"] for r in reports] == ["0.1.0", "0.1.1"]
+    assert [[case["name"] for case in r["results"]] for r in reports] == [
+        ["eligible", "repeatable", "count_all"],
+        ["eligible", "repeatable", "count_all"],
+    ]
+    assert [event.phase for event in events if event.type == "phase.changed"] == [
+        "SPEC", "BUILD", "TEST", "REPAIR", "TEST", "REGISTER", "EXECUTE", "SELF_CHECK", "SUBMIT",
+    ]
+    assert len([event for event in events if event.type == "action.rejected"]) == 2
+    assert events[-1].type == "run.submitted"
+
+
+def test_failed_live_call_is_reported_without_automatic_retry():
+    wb = FakeWorkbench(call_results={TOOL: [ToolError(code="timeout", message="Outcome uncertain")]})
+    outcome, events = run_script([
+        *build_actions(),
+        {"type": "register_tool", "tool": TOOL},
+        {"type": "call_tool", "tool": TOOL, "args": {}},
+        {"type": "call_tool", "tool": TOOL, "args": {}},
+    ], wb)
+    assert outcome.status == "gave_up"
+    assert wb.calls == [(TOOL, {}, "live")]
+    assert not any(event.type == "run.submitted" for event in events)
+    assert "timeout" in outcome.summary
+
+
+def test_repairs_can_retest_the_same_tool_until_the_repair_budget_is_exhausted():
+    wb = FakeWorkbench(test_reports={TOOL: [fail_report("count_all", "Pagination incomplete")]})
+    patches = [
+        action
+        for revision in range(2, 5)
+        for action in [
+            {"type": "write_code", "tool": TOOL, "slot": "tool_body", "content": f"return {{'refunded': {revision}}}"},
+            {"type": "start_tests"},
+            {"type": "run_tests", "tool": TOOL},
+        ]
+    ]
+    outcome, events = run_script([*build_actions(), *patches], wb, budget=WriteBudget(repairs=3))
+    assert outcome.status == "budget_exhausted"
+    assert "Repair budget exhausted" in outcome.summary
+    assert wb.calls == []
+    assert [event.payload["version"] for event in events if event.type == "tool.test_run"] == [
+        "0.1.0", "0.1.1", "0.1.2", "0.1.3",
+    ]
+
+
+@pytest.mark.llm
+@pytest.mark.skipif(os.getenv("AGENTOS_RUN_LLM") != "1", reason="requires a running local llama-server")
+@pytest.mark.parametrize(("phase", "example"), [
+    (Phase.RESEARCH, {"type": "start_spec"}),
+    (Phase.SPEC, {"type": "note", "text": "Review refund docs.", "sources": []}),
+    (Phase.BUILD, {"type": "start_tests"}),
+    (Phase.TEST, {"type": "run_tests", "tool": TOOL}),
+    (Phase.REPAIR, {"type": "start_tests"}),
+    (Phase.REGISTER, {"type": "register_tool", "tool": TOOL}),
+    (Phase.EXECUTE, {"type": "call_tool", "tool": TOOL, "args": {}}),
+    (Phase.SELF_CHECK, PROBE),
+    (Phase.SUBMIT, {"type": "submit", "summary": "Done", "self_check": "Checked refunds"}),
+])
+def test_local_model_emits_schema_valid_write_actions(phase, example):
+    root = Path(__file__).resolve().parents[2]
+    config = ModelsConfig.load(root / "config/models.yaml")
+    events = []
+    model = LLMClient(config, "builder-small", events=EventBus(uuid4(), events.append))
+    result = asyncio.run(model.complete(
+        [{"role": "user", "content": f"Output this JSON action: {json.dumps(example)}"}],
+        write_action_schema(phase),
+        phase=phase,
+    ))
+    assert parse_write_action(result.text, phase)
+
+
+def test_write_context_limits_each_section_and_prioritizes_verified_corrections():
+    chunk = Chunk(chunk_id="refunds#list", page="refunds", heading="Refunds", kind="endpoint",
+                  text="é" * 500, correction="Use refund_reason")
+    messages = write_messages(
+        ContextLimits(system=2, task=2, knowledge=30, recent=5),
+        system="é" * 500, task="long objective",
+        knowledge=[chunk], artifacts=[], memory=[], recent=["Latest error", "Old error"], attempts=[],
+    )
+    assert len(messages[0]["content"].encode()) <= 6
+    prompt = messages[1]["content"]
+    assert len(prompt.splitlines()[0].encode()) <= 6
+    assert prompt.index("Verified correction") < prompt.index("(Refunds)")
+    assert "Use refund_reason" in prompt
+    assert "Latest error" in prompt
+    assert "Old error" not in prompt
+
+
+def test_write_research_only_logs_corrections_with_session_evidence():
+    events = []
+    evidence = EvidenceLog(events.append)
+    docs = FakeDocs(evidence_check=lambda _, observed, refs: check_correction(
+        "Docs list old_count.", "old_count", observed, refs, evidence.get,
+    )[0])
+    chunk_id = docs.chunks[0].chunk_id
+    proposal = {"type": "propose_doc_correction", "chunk_id": chunk_id,
+                "claim": "old_count", "observed": "items_on_page"}
+    actions = [
+        PROBE,
+        {**proposal, "evidence": ["event:99"]},
+        {**proposal, "evidence": ["event:3"]},
+        {"type": "give_up", "reason": "Finished checking corrections."},
+    ]
+    model = FakeLLM(LLMResult(text=json.dumps(action), model="script", completion_tokens=1) for action in actions)
+    harness = WriteHarness(model, docs, PublicProbe(), FakeWorkbench(), EventBus(uuid4(), evidence),
+                           WriteBudget(steps=4))
+    assert asyncio.run(harness.run(OBJECTIVE)).status == "gave_up"
+    assert [event.type for event in events].count("doc.correction_accepted") == 1
+    assert any(event.type == "action.rejected" for event in events)
+    assert docs.read(chunk_id).correction == "Docs say: old_count. Observed: items_on_page."

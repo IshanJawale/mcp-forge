@@ -1,0 +1,277 @@
+"""Orchestrate one write tool through the Workbench contract (PLAN §9 and §13)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from agentos.builder.workbench import REQUIRED_SLOTS, Workbench, WorkbenchError
+from agentos.events import EventBus
+from agentos.harness.context import ContextLimits, write_messages
+from agentos.harness.session import LeadSession, Probe, RunBudget, RunStopped
+from agentos.llm import CompletionClient, Message
+from agentos.rag.index import DocsIndex
+from agentos.schemas.actions import (
+    ApiProbe,
+    CallTool,
+    GiveUp,
+    Phase,
+    RegisterTool,
+    RunTests,
+    StartSpec,
+    StartTests,
+    Submit,
+    WriteCode,
+    WriteSpec,
+    WriteTests,
+)
+from agentos.schemas.results import RunOutcome
+from agentos.schemas.tools import RegisteredTool, SlotName, ToolState
+
+
+class ActionObjective(BaseModel):
+    id: str
+    task: str
+    kind: Literal["action"] = "action"
+
+
+class WriteBudget(RunBudget):
+    steps: int = Field(default=60, ge=1)
+    probes: int = Field(default=30, ge=1)
+    generated_tokens: int = Field(default=12000, ge=1)
+    time_s: int = Field(default=600, ge=1)
+    repairs: int = Field(default=5, ge=1)
+    context: ContextLimits = Field(default_factory=ContextLimits)
+
+
+@dataclass
+class _ToolRun:
+    tool: str | None = None
+    researched: bool = False
+    slots: dict[SlotName, str] = field(default_factory=dict)
+    failed_attempts: list[str] = field(default_factory=list)
+    changed_since_test: bool = False
+    registered: RegisteredTool | None = None
+
+    @property
+    def built(self) -> list[str]:
+        return [f"{self.registered.tool}@{self.registered.version}"] if self.registered else []
+
+
+_PROMPT_FILE = Path(__file__).with_name("prompts") / "write_lead.md"
+_LEAD_PROMPT, *_PHASE_SECTIONS = _PROMPT_FILE.read_text(encoding="utf-8").strip().split("\n## ")
+_PHASE_PROMPTS = {
+    Phase(heading): text.strip()
+    for heading, _, text in (section.partition("\n") for section in _PHASE_SECTIONS)
+}
+
+
+def _context(
+    objective: ActionObjective, session: LeadSession, workbench: Workbench, tool_run: _ToolRun, step: int,
+    limits: ContextLimits,
+) -> list[Message]:
+    instruction = _PHASE_PROMPTS[session.phase]
+    system = f"{_LEAD_PROMPT.rstrip()}\nPhase: {session.phase.value}. {instruction}"
+    artifacts = []
+    if tool_run.tool:
+        state = workbench.state(tool_run.tool)
+        artifacts.append(f"{state.tool}@{state.version} · {state.lifecycle} · {state.test_cases} saved cases")
+        if state.last_report:
+            artifacts.append(state.last_report[:800])
+        if session.phase == Phase.REPAIR:
+            artifacts.extend(f"{slot}:\n{code}" for slot, code in reversed(tool_run.slots.items()))
+        artifacts.append("Tool spec: " + state.spec.model_dump_json())
+    return write_messages(
+        limits,
+        system=system,
+        task=f"Steps left: {session.budget.steps - step}\nObjective: {objective.task}",
+        knowledge=reversed(session.knowledge.values()),
+        artifacts=artifacts,
+        memory=reversed(session.notes),
+        recent=reversed(session.recent),
+        attempts=reversed(tool_run.failed_attempts),
+    )
+
+
+class WriteHarness:
+    """Run the lead against an injected Workbench. The Workbench owns execution and isolation."""
+
+    def __init__(
+        self, model: CompletionClient, docs: DocsIndex, probe: Probe, workbench: Workbench,
+        events: EventBus, budget: WriteBudget | None = None,
+    ) -> None:
+        self._model = model
+        self._docs = docs
+        self._probe = probe
+        self._workbench = workbench
+        self._events = events
+        self._budget = budget or WriteBudget()
+
+    async def run(self, objective: ActionObjective) -> RunOutcome:
+        session = LeadSession(self._model, self._docs, self._probe, self._events, self._budget, mode="write")
+        tool_run = _ToolRun()
+        session.start(objective.id)
+        try:
+            async with asyncio.timeout(self._budget.time_s):
+                return await self._run(objective, session, tool_run)
+        except TimeoutError:
+            reason = "Wall time budget exhausted"
+            if session.phase == Phase.EXECUTE:
+                reason += " during execution. Check live state before retrying."
+            return session.finish("budget_exhausted", reason, tools_built=tool_run.built)
+        except RunStopped as exc:
+            return session.finish(exc.status, str(exc), tools_built=tool_run.built)
+
+    async def _run(self, objective: ActionObjective, session: LeadSession, tool_run: _ToolRun) -> RunOutcome:
+        for step in range(self._budget.steps):
+            messages = _context(objective, session, self._workbench, tool_run, step, self._budget.context)
+            action = await session.next_action(messages, step)
+            if action is None:
+                continue
+            try:
+                match action:
+                    case GiveUp():
+                        return session.finish("gave_up", action.reason, tools_built=tool_run.built)
+                    case ApiProbe():
+                        success = await session.observe_probe(action)
+                        if success and session.phase == Phase.SELF_CHECK:
+                            session.transition(Phase.SUBMIT, "Completed a successful live self-check GET")
+                        elif session.phase == Phase.RESEARCH:
+                            tool_run.researched |= success
+                    case StartSpec():
+                        if tool_run.researched and session.knowledge:
+                            session.transition(Phase.SPEC, "Retrieved docs and confirmed a public GET")
+                        else:
+                            session.reject("Retrieve relevant docs and complete a public GET before specifying the tool.")
+                    case WriteSpec():
+                        spec = action.spec.model_copy(update={"version": "0.1.0"})
+                        state = await self._workbench.write_spec(spec)
+                        tool_run.tool = state.tool
+                        self._events.emit("tool.spec_written", phase=session.phase, payload=state.model_dump(mode="json"))
+                        session.transition(Phase.BUILD, "Stored the tool specification")
+                    case WriteCode():
+                        self._check_tool(action.tool, tool_run)
+                        await self._write_slot(action, session, tool_run)
+                    case WriteTests():
+                        self._check_tool(action.tool, tool_run)
+                        state = await self._workbench.write_tests(action.tool, action.cases)
+                        self._events.emit("tool.tests_written", phase=session.phase, payload={
+                            "tool": state.tool, "version": state.version,
+                            "cases": [case.model_dump(mode="json") for case in action.cases],
+                        })
+                        session.recent.append(f"Saved {state.test_cases} tests for {state.tool}")
+                    case StartTests():
+                        self._start_tests(session, tool_run)
+                    case RunTests():
+                        self._check_tool(action.tool, tool_run)
+                        await self._run_tests(action.tool, session, tool_run)
+                    case RegisterTool():
+                        self._check_tool(action.tool, tool_run)
+                        await self._register(action.tool, session, tool_run)
+                    case CallTool():
+                        self._check_tool(action.tool, tool_run)
+                        await self._execute(action, session, tool_run)
+                    case Submit():
+                        if not action.self_check.strip():
+                            session.reject("Describe the observed self-check.")
+                            continue
+                        self._events.emit("run.submitted", phase=session.phase, payload={
+                            "summary": action.summary, "self_check": action.self_check, "tools": tool_run.built,
+                        })
+                        return RunOutcome(
+                            status="submitted", tools_built=tool_run.built, summary=action.summary,
+                            self_check=action.self_check,
+                        )
+                    case _:
+                        session.observe_research(action)
+            except WorkbenchError as exc:
+                session.reject(f"{exc.code}: {exc.message}")
+
+        return session.finish("budget_exhausted", "Step budget exhausted", tools_built=tool_run.built)
+
+    @staticmethod
+    def _check_tool(tool: str, tool_run: _ToolRun) -> None:
+        if tool != tool_run.tool:
+            raise WorkbenchError("unknown_tool", f"The current tool is {tool_run.tool!r}.")
+
+    async def _write_slot(self, action: WriteCode, session: LeadSession, tool_run: _ToolRun) -> None:
+        if tool_run.slots.get(action.slot) == action.content:
+            session.reject(f"Slot {action.slot} already contains this code.")
+            return
+        previous = self._workbench.state(action.tool).version
+        result = await self._workbench.write_slot(action.tool, action.slot, action.content)
+        tool_run.slots[action.slot] = action.content
+        tool_run.changed_since_test = True
+        session.repeats.clear()
+        self._events.emit("tool.code_written", phase=session.phase, payload={
+            "tool": action.tool, "version": result.version, "slot": action.slot, "content": action.content,
+        })
+        self._events.emit("tool.static_check", phase=session.phase, payload=result.model_dump(mode="json"))
+        if result.version != previous:
+            self._events.emit("tool.repair", phase=session.phase, payload={
+                "tool": action.tool, "previous_version": previous, "version": result.version, "slot": action.slot,
+            })
+        readings = [finding.message for finding in result.findings]
+        summary = "passed" if result.ok else "failed: " + "; ".join(readings)
+        session.recent.append(f"{action.slot} saved in v{result.version}. Static check {summary}"[:800])
+
+    def _start_tests(self, session: LeadSession, tool_run: _ToolRun) -> None:
+        if tool_run.tool is None:
+            session.reject("Write a tool specification before requesting tests.")
+            return
+        state: ToolState = self._workbench.state(tool_run.tool)
+        if not state.test_cases or any(slot not in state.slots_filled for slot in REQUIRED_SLOTS):
+            session.reject("Write the tool_body slot and save test cases before requesting tests.")
+            return
+        if session.phase == Phase.REPAIR and not tool_run.changed_since_test:
+            session.reject("Patch at least one code slot before rerunning the frozen tests.")
+            return
+        session.transition(Phase.TEST, "Tool code and staging tests are ready")
+
+    async def _run_tests(self, tool: str, session: LeadSession, tool_run: _ToolRun) -> None:
+        report = await self._workbench.run_tests(tool)
+        tool_run.changed_since_test = False
+        self._events.emit("tool.test_run", phase=session.phase, payload={
+            **report.model_dump(mode="json"), "passed": report.passed, "all_passed": report.passed,
+            "passed_count": report.passed_count, "total": report.total, "target": "staging",
+        })
+        session.recent.append(report.summary()[:800])
+        if report.passed:
+            session.transition(Phase.REGISTER, "The current tool version passed staging tests")
+            return
+        tool_run.failed_attempts.append(report.summary()[:800])
+        if self._workbench.state(tool).repairs >= self._budget.repairs:
+            raise RunStopped("budget_exhausted", "Repair budget exhausted after a failing staging test")
+        session.transition(Phase.REPAIR, "A staging test failed")
+
+    async def _register(self, tool: str, session: LeadSession, tool_run: _ToolRun) -> None:
+        registered = await self._workbench.register(tool)
+        tool_run.registered = registered
+        self._events.emit("tool.registered", phase=session.phase, payload=registered.model_dump(mode="json"))
+        session.transition(Phase.EXECUTE, f"Registered {tool}@{registered.version}")
+
+    async def _execute(self, action: CallTool, session: LeadSession, tool_run: _ToolRun) -> None:
+        registered = tool_run.registered
+        if registered is None or registered.tool != action.tool:
+            session.reject("Register a passing tool version before live execution.")
+            return
+        self._events.emit("tool.called", phase=session.phase, payload={
+            "tool": action.tool, "version": registered.version, "target": "live", "args": action.args,
+        })
+        try:
+            result = await self._workbench.call_tool(action.tool, action.args, target="live")
+        except WorkbenchError as exc:
+            raise RunStopped("gave_up", f"Live call failed: {exc.code}. Check live state before retrying.") from exc
+        self._events.emit("tool.result", phase=session.phase, payload=result.model_dump(mode="json"))
+        if (result.tool, result.version, result.target) != (registered.tool, registered.version, "live"):
+            raise RunStopped("gave_up", "Live result does not match the registered tool. Check live state before retrying.")
+        if not result.ok:
+            code = result.error.code if result.error else "unknown"
+            raise RunStopped("gave_up", f"Live call failed: {code}. Check live state before retrying.")
+        session.recent.append(f"Live tool result: {json.dumps(result.data)[:750]}")
+        session.transition(Phase.SELF_CHECK, "The registered tool returned a successful live result")

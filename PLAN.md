@@ -348,6 +348,12 @@ against the objective's `answer_schema`. The initial read-only harness follows
 RESEARCH → SELF_CHECK → SUBMIT. The lead requests `start_self_check` after research and
 the rules controller requires a successful public GET in SELF_CHECK before submission.
 
+The single-lead write workflow uses the Workbench contract for staging tests,
+registration and live execution. The lead requests phase transitions with `start_spec`
+and `start_tests`. The harness checks research, code and test prerequisites, freezes
+the suite during repair through the Workbench, and stops on a failed live call because
+its effects may already have been applied.
+
 ### 9.4 Context manager
 Small models have small effective context windows. The context is assembled from fixed-budget slots (token counts are configurable; defaults assume an 8k effective window):
 
@@ -360,6 +366,10 @@ Small models have small effective context windows. The context is assembled from
 | artefacts | 1800 | current spec / code / test summary relevant to the phase |
 | recent trajectory | 1500 | last N actions + observations, each truncated |
 | attempt history | 400 | one-line summaries of previous failed attempts ("v0.1: missing pagination") |
+
+The single-lead write context uses configurable section limits estimated from UTF-8
+byte length. Verified corrections appear before raw doc text, and recent observations
+and failed attempts are shown newest first.
 
 Observations are **normalised before the model sees them**: HTTP errors become `{status, error_code, message, hint_headers}`; test failures become `test_name: expected X, got Y`; long JSON is shown as a schema and the first 3 items.
 

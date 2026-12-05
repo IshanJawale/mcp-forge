@@ -78,6 +78,13 @@ accepts `start_self_check` after a docs retrieval and a successful public GET. A
 GET in SELF_CHECK unlocks SUBMIT. The read-only harness ends the run after three consecutive
 invalid model actions.
 
+The single-lead write harness uses `start_spec` after doc retrieval and a successful
+public GET. BUILD and REPAIR use `start_tests` to request a staging run. BUILD requires
+a tool body and saved test cases. REPAIR requires a code change and reruns the frozen
+suite. A passing version is registered and called on live once. A failed live call
+ends the run for operator inspection. A successful call is followed by a public GET
+self-check before submission.
+
 ### 2.4 Observation format (what the model sees back)
 Observations are normalised and short:
 ```
