@@ -21,7 +21,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from agentos.builder.workbench import Target, ToolLedger
+from agentos.builder.workbench import Attempt, Target, ToolLedger
 from agentos.schemas.tools import (
     RegisteredTool,
     SlotCheck,
@@ -103,6 +103,9 @@ class FakeWorkbench:
         if isinstance(data, ToolError):
             return ToolCallResult(tool=tool, version=version, target=target, ok=False, error=data)
         return ToolCallResult(tool=tool, version=version, target=target, ok=True, data=data)
+
+    def history(self, tool: str) -> list[Attempt]:
+        return self.ledger.history(tool)
 
     def state(self, tool: str) -> ToolState:
         return self.ledger.state(tool)

@@ -557,8 +557,23 @@ The harness runs each case: reset staging → call the tool over MCP in the sand
 ### 13.6 Repair loop
 The Debugger receives: spec, current code, failing test results (normalised), relevant HTTP observations, and the attempt history. It outputs a `Diagnosis {symptom, suspected_cause, doc_query, fix_plan}`. The harness may run `doc_query` automatically and attach the results. The Builder then patches the named slots. Tests are frozen during repair: neither the spec nor the tests can be loosened to pass. Max 5 repairs, after which the controller decides between `respec` / `re_research` / `give_up`.
 
+**As built** (`ToolLedger` in `agentos/builder/workbench.py`, `SandboxWorkbench` in `agentos/builder/sandboxed.py`, TEAM I9):
+- **Tested code never changes.** The first slot write after a test run starts a new version. After a failing run it is a *repair*, counted against `MAX_REPAIRS = 5` per spec. After a passing run it is an *edit*, not counted. The 6th repair write raises `repair_limit` ("the controller decides: respec, re_research or give_up").
+- **Freezing.** Spec and tests stay frozen. A controller `respec` bumps the minor version, reopens both, and resets the per-spec repair count. History and versions are kept.
+- **Attempt history.** Each test run appends an `Attempt {version, kind: build|repair|edit|respec, slots_changed, passed, summary, failing}`. `Workbench.history(tool)` returns it, for the Debugger.
+- **Provenance.** Each tested version keeps its `VersionRecord {spec, slots}`. A live call always runs the *registered* version, even while a newer version is being repaired or edited.
+- **`SandboxWorkbench`** is the real Workbench, under the same contract as `FakeWorkbench`:
+  - `write_slot` re-checks the rendered template; `SlotCheck` lists every open finding, not only the written slot's;
+  - `run_tests` runs the §13.4 suite on the staging broker;
+  - `call_tool` starts the tool for one call on the staging or the live broker (each broker has a `role`, which is part of every container name).
+- **Verified with Docker** (the M2 shape):
+  1. the `no_pagination` variant fails `all_customers_paginated` on staging;
+  2. one `request_logic` patch (0.1.1) passes 7/7 and is registered;
+  3. it answers `{"count": 13}` on live;
+  4. a later bad edit (0.1.2) fails on staging while live still runs 0.1.1.
+
 ### 13.7 Versions and provenance
-Each patch bumps the patch version (0.1.0 → 0.1.1). Each v2-driven fix bumps the minor version. Provenance records the spec, slot contents per version, test results, the model and config used, and the event IDs. All versions are kept, so the dashboard can show diffs between them.
+Each patch bumps the patch version (0.1.0 → 0.1.1). Each v2-driven fix bumps the minor version (the harness calls `ToolLedger.mark_app_changed` when the app version moves). Provenance records the spec, slot contents per version, test results, the model and config used, and the event IDs. All versions are kept, so the dashboard can show diffs between them.
 
 ---
 
