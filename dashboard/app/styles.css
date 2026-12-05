@@ -324,3 +324,15 @@ main { max-width: 1330px; margin: 0 auto; padding: 30px 24px 42px; }
   .arch-grid { grid-template-columns: repeat(2, 1fr); }
   .registry-grid, .eval-grid, .fcc-sub-grid { grid-template-columns: 1fr; }
 }
+
+/* Launch screen */
+.fcc-launch { margin: 14px; }
+.launch-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.launch-card {
+  display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 12px; background: #fff;
+  border: 1px solid #cbd5e1; border-radius: 8px; cursor: pointer;
+}
+.launch-card:hover:not(:disabled) { border-color: #2563eb; background: #eff6ff; }
+.launch-card:disabled { opacity: .55; cursor: default; }
+.launch-card span { font-size: .72rem; color: #2563eb; font-weight: 600; }
+.launch-card small { color: #526375; font-size: .74rem; line-height: 1.4; }

@@ -141,7 +141,7 @@ export type FactorySnapshot = {
   alarms: Alarm[];
 };
 
-export type ChatEvent = {
+export type SessionEvent = {
   event_id: string;
   seq: number;
   ts: string;
@@ -151,46 +151,48 @@ export type ChatEvent = {
   payload: Record<string, unknown>;
 };
 
-export type ChatSessionState = {
+export type EnvStatus = {
+  env_id: string;
+  state: string;
+  app: { app: string; seed: number; scenario: Array<Record<string, unknown>> };
+  agent: { model: string; config: string } | null;
+  clean_start: boolean | null;
+  error: string | null;
+};
+
+export type ObjectiveEntry = {
+  id: string;
+  level: string;
+  kind: "answer" | "action";
+  title: string;
+  task: string;
+  scenario?: Array<Record<string, unknown>>;
+};
+
+export type SessionInfo = {
   session_id: string;
-  message: string;
-  status: "RUNNING" | "COMPLETED" | "ERROR";
-  execution_mode: string;
-  model_name: string;
-  reply: string;
-  error?: string | null;
-  components_used: string[];
-  retrieved_docs: Array<{ chunk_id: string; page: string; heading: string; kind: string; excerpt: string }>;
-  api_calls: Array<{ method: string; path: string; status: number; summary: string }>;
-  generated_tool?: {
-    name: string;
-    version: string;
-    spec: Record<string, unknown>;
-    source: string;
-    static_ok: boolean;
-    findings: Array<{ rule: string; message: string; slot?: string; line?: number }>;
-    test_report: {
-      tool: string;
-      version: string;
-      static_ok: boolean;
-      results: Array<{ name: string; source: string; passed: boolean; message: string }>;
-    };
-  } | null;
-  verdict?: {
-    success: boolean;
-    checks: Record<string, boolean>;
-    throughput_before: number;
-    throughput_after: number;
-    blocked_before: number;
-    blocked_after: number;
-    power_kw: number;
-    qc_pass_rate_pct: number;
-    llm_judge?: Record<string, unknown>;
-  } | null;
+  env_id: string;
+  objective_id: string;
+  status: "RUNNING" | "VERIFIED" | "STOPPED" | "ERROR";
+  error: string | null;
+};
+
+export type VerifierCheck = { name: string; passed: boolean; detail?: string };
+
+export type SessionResult = {
+  outcome: string;
+  answer: unknown;
+  verifier: { success: boolean; score?: number; checks?: VerifierCheck[]; unexpected_changes?: string[] } | null;
+  metrics: { steps: number; generated_tokens: number; repairs: number; subagents: number };
+};
+
+export type ChatReply = {
+  matched: string | null;
+  session: SessionInfo | null;
+  objectives: Array<{ id: string; title: string; kind: string }>;
 };
 
 export type FactoryToolsResponse = {
-  builtin: Array<{ name: string; kind: string; access: string; description: string; endpoint: string }>;
   generated: Array<{
     name: string;
     revisions: Array<{

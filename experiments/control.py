@@ -21,10 +21,10 @@ from experiments.grid import load_configs
 FIXTURES = ROOT / "tests" / "fixtures" / "llm"
 
 
-def build_app(data_dir: Path, *, replay_demo: bool = False):
+def build_app(data_dir: Path, *, replay_demo: bool = False, fixtures: Path = FIXTURES):
     if replay_demo:
         manager = FakeEnvManager()
-        entries = json.loads((FIXTURES / "manifest.json").read_text(encoding="utf-8"))
+        entries = json.loads((fixtures / "manifest.json").read_text(encoding="utf-8"))
         recordings = {entry["objective"]: entry for entry in entries if entry["model"] == "builder-small"}
 
         async def replay(request, session_id, emit):
@@ -45,7 +45,8 @@ def build_app(data_dir: Path, *, replay_demo: bool = False):
             return OperatorResult(outcome=entry["status"], answer=entry["answer"],
                                   verifier={"success": entry["verifier_success"], "source": "recorded fixture"})
 
-        return create_app(manager, replay, data_dir=data_dir)
+        # recorded env.twin events (FactorySim) animate the twin; do not add live twin events on top
+        return create_app(manager, replay, data_dir=data_dir, twin_events=False)
 
     manager = DockerEnvManager(results_dir=data_dir / "_harness")
     configs = load_configs()

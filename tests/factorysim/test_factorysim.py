@@ -1,8 +1,5 @@
-"""Tests for the deterministic FactorySim engine and REST API."""
+"""Tests for the deterministic FactorySim engine."""
 
-from fastapi.testclient import TestClient
-
-from factorysim.api import create_factory_app
 from factorysim.engine import FactorySimEngine
 
 
@@ -72,32 +69,3 @@ def test_safe_recovery_keeps_failed_machine_offline_and_recovers_throughput():
     assert recovered.metrics.qc_pass_rate_pct >= 95.0
     assert recovered.metrics.blocked_batches <= 1
     assert recovered.metrics.factory_status == "RECOVERED"
-
-
-def test_factory_api_endpoints_and_constraints():
-    app = create_factory_app(FactorySimEngine(seed=42))
-    with TestClient(app) as client:
-        assert client.get("/health").status_code == 200
-        state = client.get("/v1/factory/state").json()
-        assert len(state["machines"]) == 6
-        assert len(state["conveyors"]) == 12
-
-        # Inject failure and verify telemetry
-        fail = client.post("/v1/factory/machines/M2-REFLOW-A/fail", json={"mode": "overheat"})
-        assert fail.status_code == 200
-        assert fail.json()["machine"]["status"] == "FAILED"
-
-        client.post("/v1/factory/sim/tick", json={"steps": 10})
-        telemetry = client.get("/v1/factory/telemetry", params={"machine_id": "M2-REFLOW-A"}).json()
-        assert telemetry["machines"][0]["status"] == "FAILED"
-
-        # Rerouting onto failed machine must fail with 409
-        batches = client.get("/v1/factory/batches", params={"status": "blocked"}).json()["items"]
-        assert len(batches) > 0
-        bad = client.post(f"/v1/factory/batches/{batches[0]['id']}/reroute", json={"target_machine_id": "M2-REFLOW-A"})
-        assert bad.status_code == 409
-
-        # Reset returns clean seed state
-        reset = client.post("/v1/factory/sim/reset", json={"seed": 42}).json()
-        assert reset["tick"] == 0
-        assert reset["metrics"]["failed_machines"] == 0

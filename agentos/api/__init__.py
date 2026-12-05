@@ -19,7 +19,7 @@ from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, JsonValue
 
-from agentos.api.factory import FactoryControlHub, mount_factory_routes
+from agentos.api.factory import FactoryControl, mount_factory_routes
 from agentos.apps import APPS, AppProfile, load_objectives
 from agentos.env.manager import AgentRequest, AppRequest, ContainerRole, EnvError, EnvManager
 from agentos.events import Event, EventType
@@ -80,12 +80,14 @@ class Sessions:
         self.events: dict[UUID, list[Event]] = {}
         self.jobs: dict[UUID, asyncio.Task[None]] = {}
         self.active: set[str] = set()
+        self.ids: dict[UUID, set[UUID]] = {}
         for path in sorted(root.glob("*/session.json")):
             item = Session.model_validate_json(path.read_text(encoding="utf-8"))
             self.items[item.session_id] = item
             log = path.with_name("events.jsonl")
             self.events[item.session_id] = [Event.model_validate_json(line) for line in log.read_text().splitlines()] \
                 if log.exists() else []
+            self.ids[item.session_id] = {e.event_id for e in self.events[item.session_id]}
             if item.status == "RUNNING":
                 item.status, item.error = "ERROR", "The Control API restarted during this run."
                 self.save(item)
@@ -115,16 +117,35 @@ class Sessions:
         with (self.root / str(session_id) / "events.jsonl").open("a", encoding="utf-8") as log:
             log.write(event.model_dump_json() + "\n")
         events.append(event)
+        self.ids.setdefault(session_id, set()).add(event.event_id)
+
+    def ingest(self, session_id: UUID, event: Event) -> None:
+        """Add an event from the run: drop repeats, number it in arrival order (control events interleave)."""
+        if event.event_id in self.ids.setdefault(session_id, set()):
+            return
+        seq = len(self.events[session_id]) + 1
+        self.append(session_id, event if event.seq == seq else event.model_copy(update={"seq": seq}))
 
     def emit(self, session_id: UUID, event_type: EventType, payload: dict[str, JsonValue]) -> None:
         self.append(session_id, Event(event_id=uuid4(), session_id=session_id, agent_id="control",
                                       seq=len(self.events[session_id]) + 1, ts=datetime.now(UTC),
                                       type=event_type, payload=payload))
 
-    async def execute(self, request: RunRequest, item: Session, runner: RunObjective) -> None:
+    async def execute(self, request: RunRequest, item: Session, runner: RunObjective,
+                      twin: FactoryControl | None = None) -> None:
         session_id = item.session_id
+        pump = None
         try:
-            result = await runner(request, session_id, lambda event: self.append(session_id, event))
+            if twin is not None:
+                await twin.stop_clock(item.env_id)
+                await twin.sync_staging(item.env_id)
+                pump = asyncio.create_task(twin.pump(
+                    item.env_id, lambda payload: self.emit(session_id, "env.twin", payload)))
+            result = await runner(request, session_id, lambda event: self.ingest(session_id, event))
+            if pump is not None:
+                pump.cancel()
+                await asyncio.gather(pump, return_exceptions=True)
+                await twin.snapshot_once(item.env_id, lambda payload: self.emit(session_id, "env.twin", payload))
             if not any(event.type in {"run.submitted", "run.gave_up"} for event in self.events[session_id]):
                 raise ValueError("The harness did not emit a terminal event.")
             if result.verifier is not None:
@@ -137,6 +158,9 @@ class Sessions:
         except Exception as exc:
             item.status, item.error = "ERROR", str(exc)[:300]
         finally:
+            if pump is not None:
+                pump.cancel()
+                await asyncio.gather(pump, return_exceptions=True)
             self.active.discard(item.env_id)
             self.jobs.pop(session_id, None)
             self.save(item)
@@ -144,25 +168,22 @@ class Sessions:
 
 def create_app(
     manager: EnvManager, run_objective: RunObjective, *, data_dir: Path, stats: ReadStats | None = None,
-    results_dir: Path | None = None,
+    results_dir: Path | None = None, twin_events: bool = True,
 ) -> FastAPI:
+    """`twin_events=False` (recorded replay) leaves env.twin events to the recording itself."""
     sessions = Sessions(data_dir)
     results_dir = results_dir or ROOT / "data" / "results"
-
-    factory_hub = FactoryControlHub(data_dir=data_dir)
+    factory = FactoryControl(manager, lambda env_id: env_id in sessions.active)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        await factory_hub.start_ticker()
         yield
-        await factory_hub.stop_ticker()
         jobs = list(sessions.jobs.values())
         for job in jobs:
             job.cancel()
         await asyncio.gather(*jobs, return_exceptions=True)
 
     app = FastAPI(title="FORGE Control API", lifespan=lifespan)
-    mount_factory_routes(app, data_dir=data_dir, hub=factory_hub)
 
     @app.exception_handler(EnvError)
     def environment_error(request: Request, exc: EnvError):
@@ -179,8 +200,8 @@ def create_app(
 
     @app.post("/environments", status_code=201)
     async def launch_app(request: AppRequest):
-        if request.app != "shopsim":
-            raise HTTPException(400, "ShopSim is the available app")
+        if request.app not in APPS:
+            raise HTTPException(400, "Unknown app")
         return await manager.launch_app(request)
 
     @app.get("/environments/{env_id}")
@@ -244,8 +265,7 @@ def create_app(
             raise HTTPException(404, "Unknown public documentation page")
         return path.read_text(encoding="utf-8")
 
-    @app.post("/sessions", status_code=202)
-    async def launch_session(request: RunRequest):
+    async def start_session(request: RunRequest) -> dict[str, JsonValue]:
         state = await manager.status(request.env_id)
         available(request.env_id)
         if state.state != "AGENT_READY" or state.agent is None:
@@ -258,8 +278,23 @@ def create_app(
         sessions.items[item.session_id] = item
         sessions.events[item.session_id] = []
         sessions.active.add(item.env_id)
-        sessions.jobs[item.session_id] = asyncio.create_task(sessions.execute(request, item, run_objective))
+        twin = factory if twin_events and state.app.app == "factorysim" else None
+        sessions.jobs[item.session_id] = asyncio.create_task(sessions.execute(request, item, run_objective, twin))
         return item.public()
+
+    @app.post("/sessions", status_code=202)
+    async def launch_session(request: RunRequest):
+        return await start_session(request)
+
+    def registry_for_env(env_id: str) -> Path | None:
+        for item in reversed(list(sessions.items.values())):
+            if item.env_id == env_id and item.result is not None and item.result.registry_path:
+                return item.result.registry_path
+        return None
+
+    mount_factory_routes(app, factory, registry_for_env=registry_for_env,
+                         start_session=lambda env_id, objective_id: start_session(
+                             RunRequest(env_id=env_id, objective_id=objective_id)))
 
     @app.get("/sessions")
     def list_sessions(app: str | None = None, config: str | None = None, status: str | None = None):

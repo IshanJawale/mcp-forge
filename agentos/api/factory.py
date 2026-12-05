@@ -1,29 +1,54 @@
-"""Control API extensions for FactorySim live digital twin and FORGE chat orchestration."""
+"""Control-plane view and operator actions for FactorySim environments (PLAN §17).
+
+Everything here is driven by the Env Manager: the twin is the *live* app's admin snapshot (control plane
+only; the agent never reads it), operator actions go to the admin API, and chat messages only choose a
+public objective that then runs as a normal session. Nothing is simulated or scripted in this module.
+"""
 
 from __future__ import annotations
 
 import asyncio
-from contextlib import suppress
-from datetime import UTC, datetime
+import json
+import re
+from collections.abc import Awaitable, Callable
+from functools import lru_cache
 from pathlib import Path
-from typing import Any, Literal
-from uuid import UUID, uuid4
+from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from agentos.events import Event, EventBus, JsonlSink
-from agentos.factory_agent import (
-    BUILTIN_MCP_TOOLS,
-    DEFAULT_LLM_URL,
-    ChatTurnOutcome,
-    build_factory_docs,
-    run_factory_chat,
-)
+from agentos.apps import load_objectives
+from agentos.env.manager import EnvError, EnvManager
+from agentos.env.simenv import SimEnv, SimEnvError
 from agentos.registry import Registry
-from factorysim.api import create_factory_router
-from factorysim.engine import FactorySimEngine, FactorySimError
+from factorysim.engine import FactorySimEngine
+from factorysim.models import FailureMode
+
+APP = "factorysim"
+POLL_S = 0.6
+RECOVER_WORDS = ("recover", "restore", "fix", "repair", "mitigate", "bring back", "resume production", "rebalance")
+QUESTION_WORDS = {
+    "factorysim-offline-machine": ("offline", "which machine", "tripped", "down", "failed", "failure mode"),
+    "factorysim-sensor-batches-completed": ("sensor", "how many batches", "completed batches", "batches"),
+    "factorysim-throughput-gap": ("throughput", "shortfall", "baseline", "below normal", "how much slower"),
+}
+Json = dict[str, Any]
+
+
+class FaultRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    machine_id: str
+    mode: FailureMode = "overheat"
+
+
+class ClockRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    running: bool | None = None
+    speed: float | None = Field(default=None, ge=0.25, le=8.0)
 
 
 class ChatRequest(BaseModel):
@@ -32,225 +57,182 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=1000)
 
 
-class FactoryResetRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    seed: int = 42
-    clear_generated_tools: bool = True
-
-
-class ChatSessionState(BaseModel):
-    session_id: UUID
-    message: str
-    status: Literal["RUNNING", "COMPLETED", "ERROR"] = "RUNNING"
-    execution_mode: str = "pending"
-    model_name: str = ""
-    reply: str = ""
-    error: str | None = None
-    components_used: list[str] = Field(default_factory=list)
-    retrieved_docs: list[dict[str, Any]] = Field(default_factory=list)
-    api_calls: list[dict[str, Any]] = Field(default_factory=list)
-    generated_tool: dict[str, Any] | None = None
-    verdict: dict[str, Any] | None = None
+# ------------------------------------------------------------------------------------------ pure helpers
+@lru_cache(maxsize=1)
+def layout() -> dict[str, dict[str, tuple[float, float]]]:
+    """Canvas coordinates of machines and junctions (static; the app's admin snapshot strips them)."""
+    snap = FactorySimEngine(seed=42).snapshot()
+    return {"machines": {m.id: (m.x, m.y) for m in snap.machines},
+            "junctions": {j.id: (j.x, j.y) for j in snap.junctions}}
 
 
-class FactoryControlHub:
-    """Owns the live FactorySim instance, SSE subscribers, and FORGE chat sessions."""
+def twin_view(snapshot: Json, config: Json) -> Json:
+    """The dashboard's snapshot: the admin snapshot plus layout coordinates and the realtime clock."""
+    where = layout()
+    view = {k: v for k, v in snapshot.items() if k not in {"scenario", "audit"}}
+    view["machines"] = [{**m, "x": where["machines"][m["id"]][0], "y": where["machines"][m["id"]][1]}
+                        for m in snapshot["machines"]]
+    view["junctions"] = [{**j, "x": where["junctions"][j["id"]][0], "y": where["junctions"][j["id"]][1]}
+                         for j in snapshot["junctions"]]
+    clock = config.get("clock") or {}
+    view["running"], view["speed_multiplier"] = bool(clock.get("running")), float(clock.get("speed", 1.0))
+    view["role"] = config.get("role", "live")
+    return view
 
-    def __init__(self, data_dir: Path, *, seed: int = 42, llm_base_url: str = DEFAULT_LLM_URL) -> None:
-        self.data_dir = data_dir
-        self.data_dir.mkdir(parents=True, exist_ok=True)
-        self.engine = FactorySimEngine(seed=seed)
-        self.llm_base_url = llm_base_url
-        self.registry_path = self.data_dir / "factory_tools.sqlite"
-        self.registry = Registry(self.registry_path)
-        self.sessions: dict[UUID, ChatSessionState] = {}
-        self.session_events: dict[UUID, list[Event]] = {}
-        self.session_tasks: dict[UUID, asyncio.Task[None]] = {}
-        self._state_subscribers: set[asyncio.Queue[str]] = set()
-        self._ticker_task: asyncio.Task[None] | None = None
 
-    def broadcast_state(self) -> None:
-        payload = self.engine.snapshot().model_dump_json()
-        for queue in list(self._state_subscribers):
-            if queue.full():
-                with suppress(asyncio.QueueEmpty):
-                    queue.get_nowait()
-            with suppress(asyncio.QueueFull):
-                queue.put_nowait(payload)
+def twin_compact(view: Json) -> Json:
+    """Payload of an `env.twin` event: just what is needed to animate the twin."""
+    machines = [{"id": m["id"], "status": m["status"], "failure_mode": m["failure_mode"],
+                 "temperature_c": m["temperature_c"], "power_kw": m["power_kw"],
+                 "utilisation": round(len(m["active_batches"]) / max(1, m["max_wip"]), 2),
+                 "queue": len(m["queue"])} for m in view["machines"]]
+    lines = [{"id": x["id"], "feed_rate": x["feed_rate"], "throughput_upm": x["throughput_upm"],
+              "bottleneck": x["bottleneck"]} for x in view["lines"]]
+    keys = ("id", "line_a_share", "divert_a_to_b", "divert_b_to_a", "return_a_ratio", "return_b_ratio")
+    junctions = [{k: j[k] for k in keys} for j in view["junctions"]]
+    alarms = [{k: a[k] for k in ("id", "severity", "code", "source", "message", "tick")} for a in view["alarms"][:5]]
+    return {"tick": view["tick"], "machines": machines, "lines": lines, "junctions": junctions,
+            "metrics": view["metrics"], "alarms": alarms}
 
-    async def start_ticker(self) -> None:
-        if self._ticker_task is not None and not self._ticker_task.done():
-            return
 
-        async def _loop() -> None:
-            while True:
-                interval = max(0.18, 0.95 / max(0.25, self.engine.speed_multiplier))
-                await asyncio.sleep(interval)
-                if self.engine.running:
-                    self.engine.step(1)
-                    self.broadcast_state()
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9]+", text.lower()))
 
-        self._ticker_task = asyncio.create_task(_loop())
 
-    async def stop_ticker(self) -> None:
-        if self._ticker_task is not None:
-            self._ticker_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await self._ticker_task
-            self._ticker_task = None
-        for task in list(self.session_tasks.values()):
-            task.cancel()
-        if self.session_tasks:
-            await asyncio.gather(*self.session_tasks.values(), return_exceptions=True)
+def _fault_machine(entry: Json) -> str | None:
+    return next((s["machine_id"] for s in entry.get("scenario", []) if s.get("action") == "fault"), None)
 
-    def reset_all(self, *, seed: int = 42, clear_generated_tools: bool = True) -> dict[str, Any]:
-        snap = self.engine.reset(seed=seed)
-        if clear_generated_tools:
-            if self.registry_path.exists():
-                self.registry_path.unlink()
-            self.registry = Registry(self.registry_path)
-        self.broadcast_state()
-        return snap.model_dump(mode="json")
 
-    def start_chat(self, message: str) -> ChatSessionState:
-        session_id = uuid4()
-        state = ChatSessionState(session_id=session_id, message=message)
-        self.sessions[session_id] = state
-        self.session_events[session_id] = []
-        log_path = self.data_dir / "factory_runs" / f"{session_id}.jsonl"
-        jsonl = JsonlSink(log_path)
+def match_objective(message: str, objectives: dict[str, Json], failed: list[str] | None = None) -> str | None:
+    """Deterministic message -> public objective id, or None when there is no confident match."""
+    text, words = message.lower(), _words(message)
+    if any(w in text for w in RECOVER_WORDS):
+        actions = {oid: _fault_machine(e) for oid, e in objectives.items() if e.get("kind") == "action"}
+        hits = [oid for oid, machine in actions.items() if machine and
+                any(p in words for p in re.findall(r"[a-z]{3,}|m\d", machine.lower()))]
+        if len(hits) == 1:
+            return hits[0]
+        named = [oid for oid, m in actions.items() if m and m.lower() in text]
+        if not hits and not named and failed:  # no machine named: recover whatever is down, if unambiguous
+            by_failed = [oid for oid, m in actions.items() if m in failed]
+            return by_failed[0] if len(by_failed) == 1 else None
+        return named[0] if len(named) == 1 else None
+    scored = sorted(((sum(w in text for w in keys), oid) for oid, keys in QUESTION_WORDS.items()
+                     if oid in objectives), reverse=True)
+    if scored and scored[0][0] > 0 and (len(scored) == 1 or scored[0][0] > scored[1][0]):
+        return scored[0][1]
+    return None
 
-        def sink(event: Event) -> None:
-            jsonl(event)
-            self.session_events[session_id].append(event)
 
-        bus = EventBus(session_id, sink)
+# ------------------------------------------------------------------------------------------ control
+class FactoryControl:
+    """Operator-side access to one environment's FactorySim apps, through the Env Manager."""
 
-        async def _run() -> None:
+    def __init__(self, manager: EnvManager, busy: Callable[[str], bool]) -> None:
+        self.manager = manager
+        self.busy = busy
+
+    async def _app(self, env_id: str) -> Any:
+        status = await self.manager.status(env_id)
+        if status.app.app != APP:
+            raise HTTPException(400, "This environment is not a FactorySim plant")
+        if status.state in {"CREATED", "ERROR", "TORN_DOWN"}:
+            raise HTTPException(409, f"The environment is {status.state}")
+        return status
+
+    def _sim(self, env_id: str, role: str) -> SimEnv:
+        return self.manager.simenv(env_id, role)  # type: ignore[attr-defined]
+
+    def _idle(self, env_id: str) -> None:
+        if self.busy(env_id):
+            raise HTTPException(409, "A session is running on this environment; operator actions are locked")
+
+    async def view(self, env_id: str) -> Json:
+        await self._app(env_id)
+        live = self._sim(env_id, "live")
+        try:
+            return twin_view(await live.snapshot(), await live.config())
+        except SimEnvError as exc:
+            raise HTTPException(502, exc.message) from exc
+
+    async def fault(self, env_id: str, request: FaultRequest) -> Json:
+        """Trip a machine on the live plant, then rebuild staging from the same recorded scenario."""
+        await self._app(env_id)
+        self._idle(env_id)
+        live, staging = self._sim(env_id, "live"), self._sim(env_id, "staging")
+        try:
+            body = await live._admin_call("POST", "/admin/fault",
+                                          json={"machine_id": request.machine_id, "mode": request.mode, "record": True})
+            await staging.set_scenario(body["scenario"])
+            await staging.reset()
+        except SimEnvError as exc:
+            raise HTTPException(404 if "404" in exc.message else 502, exc.message) from exc
+        return await self.view(env_id)
+
+    async def clock(self, env_id: str, request: ClockRequest) -> Json:
+        await self._app(env_id)
+        self._idle(env_id)
+        await self._sim(env_id, "live")._admin_call("POST", "/admin/clock", json=request.model_dump(exclude_none=True))
+        return await self.view(env_id)
+
+    async def reset(self, env_id: str) -> Json:
+        """Both roles back to the launch scenario (clock stopped)."""
+        status = await self._app(env_id)
+        self._idle(env_id)
+        for role in ("live", "staging"):
+            sim = self._sim(env_id, role)
+            await sim._admin_call("POST", "/admin/clock", json={"running": False})
+            await sim.set_scenario(status.app.scenario)
+            await sim.reset()
+        return await self.view(env_id)
+
+    async def stop_clock(self, env_id: str) -> None:
+        """Determinism: during a run time advances only through writes and settle ticks."""
+        for role in ("live", "staging"):
+            await self._sim(env_id, role)._admin_call("POST", "/admin/clock", json={"running": False})
+
+    async def sync_staging(self, env_id: str) -> None:
+        """Before a run: rebuild staging as the live plant stands now (its recorded faults plus the ticks the
+        realtime clock ran), so sandbox tests see the plant the tool will act on. Ticks only, so deterministic."""
+        live, staging = self._sim(env_id, "live"), self._sim(env_id, "staging")
+        scenario = list((await live.config()).get("scenario") or [])
+        live_tick = (await live.snapshot())["tick"]
+        await staging.set_scenario(scenario)
+        await staging.reset()
+        behind = live_tick - (await staging.snapshot())["tick"]
+        while behind > 0:  # a scenario tick step holds at most 1000
+            scenario.append({"action": "tick", "steps": min(behind, 1000)})
+            behind -= 1000
+        if len(scenario) > len((await staging.config()).get("scenario") or []):
+            await staging.set_scenario(scenario)
+            await staging.reset()
+
+    async def failed_machines(self, env_id: str) -> list[str]:
+        return [m["id"] for m in (await self.view(env_id))["machines"] if m["status"] == "FAILED"]
+
+    async def pump(self, env_id: str, emit: Callable[[Json], None], interval: float = POLL_S) -> None:
+        """Emit a compact twin payload whenever the live plant changes (until cancelled)."""
+        last: Json | None = None
+        while True:
             try:
-                outcome: ChatTurnOutcome = await run_factory_chat(
-                    message=message,
-                    engine=self.engine,
-                    session_id=session_id,
-                    bus=bus,
-                    registry=self.registry,
-                    on_state_change=self.broadcast_state,
-                    llm_base_url=self.llm_base_url,
-                )
-                state.status = "COMPLETED"
-                state.execution_mode = outcome.execution_mode
-                state.model_name = outcome.model_name
-                state.reply = outcome.reply
-                state.components_used = outcome.components_used
-                state.retrieved_docs = outcome.retrieved_docs
-                state.api_calls = outcome.api_calls
-                state.generated_tool = outcome.generated_tool
-                state.verdict = outcome.verdict
-                self.broadcast_state()
-            except asyncio.CancelledError:
-                state.status = "ERROR"
-                state.error = "Cancelled"
-                raise
-            except Exception as exc:
-                state.status = "ERROR"
-                state.error = str(exc)
-            finally:
-                self.session_tasks.pop(session_id, None)
+                compact = twin_compact(await self.view(env_id))
+                if compact != last:
+                    emit(compact)
+                    last = compact
+            except (HTTPException, EnvError):
+                pass  # the plant may be restarting; try again
+            await asyncio.sleep(interval)
 
-        self.session_tasks[session_id] = asyncio.create_task(_run())
-        return state
+    async def snapshot_once(self, env_id: str, emit: Callable[[Json], None]) -> None:
+        try:
+            emit(twin_compact(await self.view(env_id)))
+        except (HTTPException, EnvError):
+            pass
 
-
-def mount_factory_routes(app: FastAPI, *, data_dir: Path, hub: FactoryControlHub | None = None) -> FactoryControlHub:
-    """Attach FactorySim REST + SSE + FORGE chat routes to an existing FastAPI app."""
-    factory_hub = hub or FactoryControlHub(data_dir=data_dir)
-    app.state.factory_hub = factory_hub
-
-    @app.exception_handler(FactorySimError)
-    def handle_factory_error(_request: Request, exc: FactorySimError):
-        return JSONResponse(status_code=exc.status_code, content={"error": {"code": exc.code, "message": exc.message}})
-
-    router = create_factory_router(factory_hub.engine)
-    app.include_router(router)
-
-    # Broadcast state after mutating FactorySim POST actions
-    @app.middleware("http")
-    async def broadcast_factory_mutations(request: Request, call_next):
-        response = await call_next(request)
-        if request.method == "POST" and request.url.path.startswith("/v1/factory/") and response.status_code < 400:
-            factory_hub.broadcast_state()
-        return response
-
-    @app.get("/v1/factory/stream")
-    async def stream_factory_state(request: Request):
-        queue: asyncio.Queue[str] = asyncio.Queue(maxsize=16)
-        factory_hub._state_subscribers.add(queue)
-
-        async def feed():
-            try:
-                yield f"data: {factory_hub.engine.snapshot().model_dump_json()}\n\n"
-                while not await request.is_disconnected():
-                    try:
-                        data = await asyncio.wait_for(queue.get(), timeout=1.5)
-                        yield f"data: {data}\n\n"
-                    except TimeoutError:
-                        yield ": keepalive\n\n"
-            finally:
-                factory_hub._state_subscribers.discard(queue)
-
-        return StreamingResponse(
-            feed(),
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-        )
-
-    @app.post("/factory/reset")
-    def reset_factory_and_tools(body: FactoryResetRequest | None = None):
-        req = body or FactoryResetRequest()
-        return factory_hub.reset_all(seed=req.seed, clear_generated_tools=req.clear_generated_tools)
-
-    @app.post("/factory/chat", status_code=202)
-    async def launch_factory_chat(body: ChatRequest):
-        return factory_hub.start_chat(body.message)
-
-    @app.get("/factory/chat/{session_id}")
-    def get_factory_chat(session_id: UUID):
-        state = factory_hub.sessions.get(session_id)
-        if state is None:
-            raise HTTPException(404, "Unknown chat session")
-        return state
-
-    @app.get("/factory/chat/{session_id}/events")
-    async def stream_factory_chat_events(session_id: UUID, request: Request, from_seq: int = 0):
-        state = factory_hub.sessions.get(session_id)
-        if state is None:
-            raise HTTPException(404, "Unknown chat session")
-
-        async def feed():
-            cursor = max(0, from_seq)
-            events = factory_hub.session_events[session_id]
-            while not await request.is_disconnected():
-                if cursor < len(events):
-                    ev = events[cursor]
-                    cursor += 1
-                    yield f"id: {ev.seq}\ndata: {ev.model_dump_json()}\n\n"
-                elif state.status != "RUNNING":
-                    yield f"event: finished\ndata: {state.model_dump_json()}\n\n"
-                    return
-                else:
-                    yield ": waiting\n\n"
-                    await asyncio.sleep(0.15)
-
-        return StreamingResponse(
-            feed(),
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-        )
-
-    @app.get("/factory/tools")
-    def list_factory_tools():
-        db = factory_hub.registry
+    def tools(self, registry_path: Path | None) -> Json:
+        if registry_path is None or not registry_path.is_file():
+            return {"generated": []}
+        db = Registry(registry_path, readonly=True)
         generated = []
         for name in db.tools():
             revisions = []
@@ -258,24 +240,73 @@ def mount_factory_routes(app: FastAPI, *, data_dir: Path, hub: FactoryControlHub
                 rev = db.get(name, ver)
                 if rev is not None:
                     revisions.append({
-                        "version": ver,
-                        "lifecycle": db.lifecycle(name, ver),
-                        "model": rev.model,
-                        "passed": rev.report.passed,
-                        "passed_count": rev.report.passed_count,
+                        "version": ver, "lifecycle": db.lifecycle(name, ver), "model": rev.model,
+                        "passed": rev.report.passed, "passed_count": rev.report.passed_count,
                         "total": rev.report.total,
                         "results": [r.model_dump(mode="json") for r in rev.report.results],
                         "findings": [f.model_dump(mode="json") for f in rev.report.static_findings],
                         "slots": rev.slots,
                     })
             generated.append({"name": name, "revisions": revisions})
-        return {"builtin": BUILTIN_MCP_TOOLS, "generated": generated, "timestamp": datetime.now(UTC).isoformat()}
+        return {"generated": generated}
 
-    @app.get("/factory/docs")
-    def list_factory_docs(q: str | None = None):
-        docs = build_factory_docs()
-        if q:
-            return [c.model_dump(mode="json") for c in docs.search(q, k=4)]
-        return [c.model_dump(mode="json") for c in docs.chunks]
 
-    return factory_hub
+# ------------------------------------------------------------------------------------------ routes
+def mount_factory_routes(
+    app: FastAPI, control: FactoryControl, *,
+    start_session: Callable[[str, str], Awaitable[Json]],
+    registry_for_env: Callable[[str], Path | None],
+) -> None:
+    @app.get("/factory/{env_id}/state")
+    async def state(env_id: str):
+        return await control.view(env_id)
+
+    @app.get("/factory/{env_id}/stream")
+    async def stream(env_id: str, request: Request):
+        await control.view(env_id)  # fail early for an unknown environment
+
+        async def feed():
+            last = ""
+            while not await request.is_disconnected():
+                try:
+                    data = json.dumps(await control.view(env_id), separators=(",", ":"))
+                except (HTTPException, EnvError):
+                    data = last
+                if data != last:
+                    last = data
+                    yield f"data: {data}\n\n"
+                else:
+                    yield ": keepalive\n\n"
+                await asyncio.sleep(POLL_S)
+
+        return StreamingResponse(feed(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    @app.post("/factory/{env_id}/fault")
+    async def fault(env_id: str, request: FaultRequest):
+        return await control.fault(env_id, request)
+
+    @app.post("/factory/{env_id}/clock")
+    async def clock(env_id: str, request: ClockRequest):
+        return await control.clock(env_id, request)
+
+    @app.post("/factory/{env_id}/reset")
+    async def reset(env_id: str):
+        return await control.reset(env_id)
+
+    @app.post("/factory/{env_id}/chat")
+    async def chat(env_id: str, request: ChatRequest):
+        await control.view(env_id)
+        objectives = load_objectives(APP)
+        failed = await control.failed_machines(env_id)
+        objective_id = match_objective(request.message, objectives, failed)
+        if objective_id is None:
+            return {"matched": None, "session": None,
+                    "objectives": [{"id": o["id"], "title": o["title"], "kind": o["kind"]}
+                                   for o in objectives.values()]}
+        return {"matched": objective_id, "session": await start_session(env_id, objective_id), "objectives": []}
+
+    @app.get("/factory/{env_id}/tools")
+    async def tools(env_id: str):
+        await control.manager.status(env_id)
+        return control.tools(registry_for_env(env_id))

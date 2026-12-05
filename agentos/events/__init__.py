@@ -20,6 +20,7 @@ EventType = Literal[
     "tool.registered", "tool.called", "tool.result", "doc.correction_accepted",
     "app.version_changed", "run.submitted", "run.gave_up", "verifier.result", "budget.warning",
     "env.reset", "env.app_ready",  # control plane (SimEnv / Env Manager, PLAN §14.1, §17.1)
+    "env.twin",  # control plane: compact live-plant snapshot (FactorySim digital twin, replayable)
 ]
 
 
