@@ -7,8 +7,9 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
+from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, JsonValue
 
 from agentos.builder.workbench import REQUIRED_SLOTS, Workbench, WorkbenchError
 from agentos.events import EventBus
@@ -16,6 +17,7 @@ from agentos.harness.context import ContextLimits, write_messages
 from agentos.harness.session import LeadSession, Probe, RunBudget, RunStopped
 from agentos.llm import CompletionClient, Message
 from agentos.rag.index import DocsIndex
+from agentos.registry import Registry, RegistryError, ToolRevision
 from agentos.schemas.actions import (
     ApiProbe,
     CallTool,
@@ -31,7 +33,7 @@ from agentos.schemas.actions import (
     WriteTests,
 )
 from agentos.schemas.results import RunOutcome
-from agentos.schemas.tools import RegisteredTool, SlotName, ToolState
+from agentos.schemas.tools import RegisteredTool, SlotName, TestCase, ToolState
 
 
 class ActionObjective(BaseModel):
@@ -54,6 +56,8 @@ class _ToolRun:
     tool: str | None = None
     researched: bool = False
     slots: dict[SlotName, str] = field(default_factory=dict)
+    cases: list[TestCase] = field(default_factory=list)
+    artifact_events: list[UUID] = field(default_factory=list)
     failed_attempts: list[str] = field(default_factory=list)
     changed_since_test: bool = False
     registered: RegisteredTool | None = None
@@ -103,7 +107,8 @@ class WriteHarness:
 
     def __init__(
         self, model: CompletionClient, docs: DocsIndex, probe: Probe, workbench: Workbench,
-        events: EventBus, budget: WriteBudget | None = None,
+        events: EventBus, budget: WriteBudget | None = None, *, registry: Registry | None = None,
+        model_name: str | None = None, run_config: dict[str, JsonValue] | None = None,
     ) -> None:
         self._model = model
         self._docs = docs
@@ -111,6 +116,9 @@ class WriteHarness:
         self._workbench = workbench
         self._events = events
         self._budget = budget or WriteBudget()
+        self._registry = registry
+        self._model_name = model_name or type(model).__name__
+        self._run_config = {**(run_config or {}), "budget": self._budget.model_dump(mode="json")}
 
     async def run(self, objective: ActionObjective) -> RunOutcome:
         session = LeadSession(self._model, self._docs, self._probe, self._events, self._budget, mode="write")
@@ -152,7 +160,9 @@ class WriteHarness:
                         spec = action.spec.model_copy(update={"version": "0.1.0"})
                         state = await self._workbench.write_spec(spec)
                         tool_run.tool = state.tool
-                        self._events.emit("tool.spec_written", phase=session.phase, payload=state.model_dump(mode="json"))
+                        event = self._events.emit("tool.spec_written", phase=session.phase,
+                                                  payload=state.model_dump(mode="json"))
+                        tool_run.artifact_events.append(event.event_id)
                         session.transition(Phase.BUILD, "Stored the tool specification")
                     case WriteCode():
                         self._check_tool(action.tool, tool_run)
@@ -160,10 +170,12 @@ class WriteHarness:
                     case WriteTests():
                         self._check_tool(action.tool, tool_run)
                         state = await self._workbench.write_tests(action.tool, action.cases)
-                        self._events.emit("tool.tests_written", phase=session.phase, payload={
+                        tool_run.cases = list(action.cases)
+                        event = self._events.emit("tool.tests_written", phase=session.phase, payload={
                             "tool": state.tool, "version": state.version,
                             "cases": [case.model_dump(mode="json") for case in action.cases],
                         })
+                        tool_run.artifact_events.append(event.event_id)
                         session.recent.append(f"Saved {state.test_cases} tests for {state.tool}")
                     case StartTests():
                         self._start_tests(session, tool_run)
@@ -190,7 +202,11 @@ class WriteHarness:
                     case _:
                         session.observe_research(action)
             except WorkbenchError as exc:
+                if exc.code == "repair_limit":
+                    raise RunStopped("budget_exhausted", exc.message) from exc
                 session.reject(f"{exc.code}: {exc.message}")
+            except RegistryError as exc:
+                raise RunStopped("gave_up", str(exc)) from exc
 
         return session.finish("budget_exhausted", "Step budget exhausted", tools_built=tool_run.built)
 
@@ -208,9 +224,10 @@ class WriteHarness:
         tool_run.slots[action.slot] = action.content
         tool_run.changed_since_test = True
         session.repeats.clear()
-        self._events.emit("tool.code_written", phase=session.phase, payload={
+        event = self._events.emit("tool.code_written", phase=session.phase, payload={
             "tool": action.tool, "version": result.version, "slot": action.slot, "content": action.content,
         })
+        tool_run.artifact_events.append(event.event_id)
         self._events.emit("tool.static_check", phase=session.phase, payload=result.model_dump(mode="json"))
         if result.version != previous:
             self._events.emit("tool.repair", phase=session.phase, payload={
@@ -236,10 +253,19 @@ class WriteHarness:
     async def _run_tests(self, tool: str, session: LeadSession, tool_run: _ToolRun) -> None:
         report = await self._workbench.run_tests(tool)
         tool_run.changed_since_test = False
-        self._events.emit("tool.test_run", phase=session.phase, payload={
+        event = self._events.emit("tool.test_run", phase=session.phase, payload={
             **report.model_dump(mode="json"), "passed": report.passed, "all_passed": report.passed,
             "passed_count": report.passed_count, "total": report.total, "target": "staging",
         })
+        if self._registry is not None:
+            state = self._workbench.state(tool)
+            if (report.tool, report.version) != (state.tool, state.version):
+                raise RunStopped("gave_up", "Staging report does not match the current tool version")
+            self._registry.save(ToolRevision(
+                spec=state.spec.model_copy(update={"version": state.version}), slots=tool_run.slots,
+                cases=tool_run.cases, report=report, model=self._model_name, config=self._run_config,
+                event_ids=[*tool_run.artifact_events, event.event_id],
+            ))
         session.recent.append(report.summary()[:800])
         if report.passed:
             session.transition(Phase.REGISTER, "The current tool version passed staging tests")
@@ -251,6 +277,8 @@ class WriteHarness:
 
     async def _register(self, tool: str, session: LeadSession, tool_run: _ToolRun) -> None:
         registered = await self._workbench.register(tool)
+        if self._registry is not None:
+            self._registry.register(registered.tool, registered.version)
         tool_run.registered = registered
         self._events.emit("tool.registered", phase=session.phase, payload=registered.model_dump(mode="json"))
         session.transition(Phase.EXECUTE, f"Registered {tool}@{registered.version}")

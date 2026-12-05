@@ -10,3 +10,9 @@ dashboard
 *.md
 !README.md
 .env
+# agent images (docker/agent.Dockerfile): keep run output, secrets and unrelated trees out of the context
+data
+poster
+appforge
+**/.env
+**/.env.*

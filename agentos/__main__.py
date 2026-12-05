@@ -1,10 +1,11 @@
-"""Command-line entry point for public ShopSim answer objectives. Owner: Soham (TEAM.md)."""
+"""Command-line entry point for public ShopSim objectives. Owner: Soham (TEAM.md)."""
 
 from __future__ import annotations
 
 import argparse
 import asyncio
 import json
+import os
 from pathlib import Path
 from uuid import uuid4
 
@@ -12,23 +13,28 @@ import httpx
 import yaml
 from pydantic import ValidationError
 
+from agentos.builder.sandboxed import SandboxWorkbench
+from agentos.builder.static_checks import check_slot
 from agentos.events import EventBus, JsonlSink
 from agentos.harness.readonly import AnswerObjective, ReadOnlyHarness
 from agentos.harness.shop_probe import ShopProbe
+from agentos.harness.write import ActionObjective, WriteHarness
 from agentos.llm import LLMClient, ModelsConfig
 from agentos.rag import FakeDocs, HybridDocs
+from agentos.rag.corrections import EvidenceLog
+from agentos.registry import Registry
+from agentos.sandbox.service import RemoteBroker
 from simapp.config import SimAppConfig
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def load_objective(objective_id: str) -> AnswerObjective:
+def load_objective(objective_id: str) -> AnswerObjective | ActionObjective:
     catalogue = yaml.safe_load((ROOT / "simapp/objectives/shopsim.yaml").read_text(encoding="utf-8"))
     for entry in catalogue["objectives"]:
         if entry["id"] == objective_id:
-            if entry["kind"] != "answer":
-                raise ValueError("This command supports read-only answer objectives")
-            return AnswerObjective.model_validate(entry)
+            objective_model = AnswerObjective if entry["kind"] == "answer" else ActionObjective
+            return objective_model.model_validate(entry)
     raise ValueError(f"Unknown ShopSim objective: {objective_id}")
 
 
@@ -49,12 +55,35 @@ async def _run(args: argparse.Namespace) -> int:
         raise ValueError(f"Model key is absent from {args.models}: {args.model}")
     session = uuid4()
     log = args.log_dir / f"{session}.jsonl"
-    events = EventBus(session, JsonlSink(log))
+    workbench = None
+    registry_path = None
+    if isinstance(objective, ActionObjective):
+        broker_url = os.getenv("AGENTOS_BROKER_URL")
+        broker_session = os.getenv("AGENTOS_SESSION")
+        if not broker_url or not broker_session:
+            raise ValueError("Write objectives require the isolated session broker (AGENTOS_BROKER_URL and AGENTOS_SESSION)")
+        url = httpx.URL(broker_url)
+        if (url.scheme != "http" or url.host not in {"broker", "localhost", "127.0.0.1", "::1"}
+                or url.userinfo or url.path != "/" or url.query or url.fragment):
+            raise ValueError("Use the HTTP origin of the local session broker")
+        workbench = SandboxWorkbench(broker_session, RemoteBroker(broker_url), RemoteBroker(broker_url, "live"),
+                                     checker=check_slot)
+        registry_path = log.with_suffix(".sqlite")
+    evidence = EvidenceLog(JsonlSink(log))
+    events = EventBus(session, evidence)
     llm = LLMClient(config, args.model, events=events)
     async with httpx.AsyncClient(base_url=args.app_url, trust_env=False, timeout=10) as http:
         probe = ShopProbe(http, SimAppConfig(version=args.version))
-        docs = HybridDocs() if args.docs == "hybrid" else FakeDocs()
-        outcome = await ReadOnlyHarness(llm, docs, probe, events).run(objective)
+        docs = (HybridDocs(evidence=evidence.get, version=args.version) if args.docs == "hybrid"
+                else FakeDocs(evidence_check=lambda *_: False))
+        if isinstance(objective, AnswerObjective):
+            outcome = await ReadOnlyHarness(llm, docs, probe, events).run(objective)
+        else:
+            assert workbench is not None and registry_path is not None
+            outcome = await WriteHarness(
+                llm, docs, probe, workbench, events, registry=Registry(registry_path), model_name=args.model,
+                run_config={"docs": args.docs, "app_version": args.version},
+            ).run(objective)
     print(json.dumps({
         "objective": objective.id,
         "status": outcome.status,
@@ -62,6 +91,7 @@ async def _run(args: argparse.Namespace) -> int:
         "summary": outcome.summary,
         "self_check": outcome.self_check,
         "events": str(log.resolve()),
+        **({"registry": str(registry_path.resolve())} if registry_path is not None else {}),
     }))
     return 0 if outcome.status == "submitted" else 1
 
@@ -69,7 +99,7 @@ async def _run(args: argparse.Namespace) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(prog="python -m agentos")
     subcommands = parser.add_subparsers(required=True)
-    run = subcommands.add_parser("run", help="Run a read-only ShopSim objective")
+    run = subcommands.add_parser("run", help="Run a ShopSim objective")
     run.add_argument("--objective", required=True)
     run.add_argument("--app-url", type=_app_origin, default="http://127.0.0.1:8000")
     run.add_argument("--version", choices=["v1", "v2"], default="v1")

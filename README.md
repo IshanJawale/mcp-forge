@@ -54,4 +54,6 @@ ShopSim instance, including a check for side effects.
 Run `uv run pytest tests/agentos/test_write.py -m 'not llm'` to exercise `WriteHarness` against
 the shared Workbench contract. The tests use scripted model replies and `FakeWorkbench`. They
 cover a staging failure, a versioned repair with the frozen suite, registration, a simulated
-live call, and a public GET self-check. Live ShopSim writes require the real Workbench.
+live call, and a public GET self-check. For an action objective such as
+`shopsim-delay-compensation`, the isolated harness CLI uses the session's remote broker and
+writes a SQLite revision registry beside the JSONL trace in the run directory.

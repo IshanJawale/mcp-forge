@@ -1,0 +1,7 @@
+# Harness limits that affect every run (CLAUDE.md: anything that affects a run is config or seed).
+sandbox:
+  # One MCP tool call (list or call). ShopSim allows 5 writes per rolling 2 s, so a correct bulk tool
+  # needs ~0.4 s per write: 60 s covers ~140 writes (the largest objective, recall-x1, needs 82).
+  call_timeout_s: 60
+  # A whole tests-as-data suite (start, cases, built-ins incl. idempotency's two reset+call rounds, stop).
+  suite_timeout_s: 300

@@ -16,6 +16,7 @@ from agentos.llm import FakeLLM, LLMClient, LLMResult, ModelsConfig
 from agentos.rag.corrections import EvidenceLog, check_correction
 from agentos.rag.fake import FakeDocs
 from agentos.rag.index import Chunk
+from agentos.registry import Registry
 from agentos.schemas.actions import Phase, parse_write_action, write_action_schema
 from agentos.schemas.tools import ToolError
 
@@ -63,7 +64,8 @@ def run_script(actions, workbench, **kwargs):
     return outcome, events
 
 
-def test_failed_test_requires_a_code_repair_before_execution():
+def test_failed_test_requires_a_code_repair_before_execution(tmp_path):
+    registry = Registry(tmp_path / "tools.sqlite")
     wb = FakeWorkbench(
         test_reports={TOOL: [
             fail_report("count_all", "expected 2, got 1", passing=("eligible", "repeatable")),
@@ -82,13 +84,19 @@ def test_failed_test_requires_a_code_repair_before_execution():
         {"type": "call_tool", "tool": TOOL, "args": {}},
         PROBE,
         {"type": "submit", "summary": "Compensation complete", "self_check": "Checked refund records"},
-    ], wb)
+    ], wb, registry=registry, model_name="script")
     assert outcome.status == "submitted"
     assert outcome.tools_built == [f"{TOOL}@0.1.1"]
     assert wb.calls == [(TOOL, {}, "live")]
     reports = [event.payload for event in events if event.type == "tool.test_run"]
     assert [r["passed"] for r in reports] == [False, True]
     assert [r["version"] for r in reports] == ["0.1.0", "0.1.1"]
+    assert registry.versions(TOOL) == ["0.1.0", "0.1.1"]
+    assert registry.lifecycle(TOOL, "0.1.0") == "TESTED"
+    assert registry.lifecycle(TOOL, "0.1.1") == "REGISTERED"
+    revision = registry.get(TOOL, "0.1.1")
+    assert revision is not None and revision.model == "script"
+    assert revision.event_ids[-1] == next(e.event_id for e in events if e.payload == reports[1])
     assert [[case["name"] for case in r["results"]] for r in reports] == [
         ["eligible", "repeatable", "count_all"],
         ["eligible", "repeatable", "count_all"],
@@ -199,3 +207,15 @@ def test_write_research_only_logs_corrections_with_session_evidence():
     assert [event.type for event in events].count("doc.correction_accepted") == 1
     assert any(event.type == "action.rejected" for event in events)
     assert docs.read(chunk_id).correction == "Docs say: old_count. Observed: items_on_page."
+
+
+def test_write_cli_requires_a_session_broker(tmp_path, monkeypatch, capsys):
+    from agentos.__main__ import main
+
+    monkeypatch.delenv("AGENTOS_BROKER_URL", raising=False)
+    monkeypatch.delenv("AGENTOS_SESSION", raising=False)
+    monkeypatch.setattr("sys.argv", ["agentos", "run", "--objective", OBJECTIVE.id, "--log-dir", str(tmp_path)])
+    with pytest.raises(SystemExit, match="2"):
+        main()
+    assert "Write objectives require the isolated session broker" in capsys.readouterr().err
+    assert not list(tmp_path.iterdir())

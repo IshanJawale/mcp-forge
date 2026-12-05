@@ -23,7 +23,7 @@ import re
 import tempfile
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -60,6 +60,7 @@ asyncio.run(main())
 class BrokerConfig(BaseModel):
     model_config = ConfigDict(frozen=True)
 
+    role: Literal["staging", "live"] = "staging"  # which app the tools reach; part of every name
     image: str = "agentos/sandbox:dev"  # pin by digest for experiments (PLAN §14.3)
     network: str = "agentos_sim"
     app_base_url: str = "http://simapp-staging:8000"  # tests run only against staging (CLAUDE.md)
@@ -128,11 +129,13 @@ def sandbox_profile(config: BrokerConfig) -> list[str]:
 
 class SandboxBroker:
     def __init__(self, config: BrokerConfig | None = None, *, docker: DockerRunner = docker_cli,
-                 checker: Checker = check_slot, reset_staging: Callable[[], Awaitable[object]] | None = None) -> None:
+                 checker: Checker = check_slot, reset_staging: Callable[[], Awaitable[object]] | None = None,
+                 staging_changes: Callable[[], Awaitable[dict[str, int] | None]] | None = None) -> None:
         self.config = config or BrokerConfig()
         self._docker = docker
         self._checker = checker
         self._reset_staging = reset_staging
+        self._staging_changes = staging_changes
 
     # ------------------------------------------------------------------ helpers
     async def _run(self, *args: str, timeout: float = 60.0, ok: bool = True) -> str:
@@ -141,10 +144,9 @@ class SandboxBroker:
             raise BrokerError("docker_failed", f"docker {args[0]} failed: {(err or out).strip()[:300]}")
         return out
 
-    @staticmethod
-    def _names(session: str, tool: str, version: str) -> tuple[str, str]:
-        base = f"agentos-tool-{session[:12]}-{tool.replace('_', '-')}-{version.replace('.', '-')}"
-        return base, f"agentos-vol-{session[:12]}-{tool.replace('_', '-')}-{version.replace('.', '-')}"
+    def _names(self, session: str, tool: str, version: str) -> tuple[str, str]:
+        key = f"{session[:12]}-{self.config.role}-{tool.replace('_', '-')}-{version.replace('.', '-')}"
+        return f"agentos-tool-{key}", f"agentos-vol-{key}"
 
     def _labels(self, session: str, tool: str, version: str) -> list[str]:
         return ["--label", f"{LABEL}={session}", "--label", f"agentos.tool={tool}", "--label", f"agentos.version={version}"]
@@ -227,20 +229,26 @@ class SandboxBroker:
             raise BrokerError("no_staging", "this broker has no staging reset configured")
         await self._reset_staging()
 
+    async def staging_changes(self, session: str) -> dict[str, int] | None:
+        """Per-table counts of rows changed on staging since the last reset (counts only, no data)."""
+        return await self._staging_changes() if self._staging_changes is not None else None
+
     async def leaked(self, session: str) -> list[str]:
         """Containers and volumes still labelled with the session (PLAN §14.1 leak check)."""
-        flt = f"label={LABEL}={session}"
-        containers = (await self._run("ps", "-a", "--filter", flt, "--format", "{{.Names}}", ok=False)).split()
-        volumes = (await self._run("volume", "ls", "-q", "--filter", flt, ok=False)).split()
+        flt = ["--filter", f"label={LABEL}={session}", "--filter", "label=agentos.tool"]  # tools only
+        containers = (await self._run("ps", "-a", *flt, "--format", "{{.Names}}", ok=False)).split()
+        volumes = (await self._run("volume", "ls", "-q", *flt, ok=False)).split()
         return sorted(containers) + sorted(volumes)
 
     async def teardown(self, session: str) -> list[str]:
-        """Remove everything labelled with the session; returns what is still left (should be empty)."""
-        flt = f"label={LABEL}={session}"
-        containers = (await self._run("ps", "-aq", "--filter", flt, ok=False)).split()
+        """Remove this session's tool containers and volumes; returns what is still left (should be empty)."""
+        # Only this broker's tool containers and volumes (they carry `agentos.tool`): the app, the harness
+        # and the broker itself share the session label and belong to the Env Manager.
+        flt = ["--filter", f"label={LABEL}={session}", "--filter", "label=agentos.tool"]
+        containers = (await self._run("ps", "-aq", *flt, ok=False)).split()
         if containers:
             await self._run("rm", "-f", *containers, ok=False)
-        volumes = (await self._run("volume", "ls", "-q", "--filter", flt, ok=False)).split()
+        volumes = (await self._run("volume", "ls", "-q", *flt, ok=False)).split()
         if volumes:
             await self._run("volume", "rm", "-f", *volumes, ok=False)
         return await self.leaked(session)

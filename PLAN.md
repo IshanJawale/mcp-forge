@@ -546,6 +546,21 @@ class TestCase(BaseModel):
 ```
 The harness runs each case: reset staging → call the tool over MCP in the sandbox → evaluate the expectation. Built-in **harness tests** always run too: schema conformance, a no-crash fuzz test from the input schema, and idempotency (where writes are involved).
 
+**As built** (`agentos/builder/runner.py`, TEAM I7):
+- **Order of a run:**
+  1. static checks (the template re-check plus the S13 hook); on a finding, nothing starts;
+  2. the broker starts the tool;
+  3. `builtin_mcp_smoke`: the listing must match the spec;
+  4. every case, each from a freshly reset staging;
+  5. `builtin_schema_<i>`: each spec example must return a result that matches `output_schema` (shallow check: type, required keys, property types);
+  6. `builtin_fuzz`: deterministic edge inputs from `input_schema` (empty, 500 characters, unicode/quotes, negatives, wrong types). An error envelope or a rejected call is fine; `internal_error`, `bad_result`, `timeout` and `unreachable` are crashes;
+  7. `builtin_idempotency`: only for tools that call a non-GET endpoint other than `/auth/*`;
+  8. the tool is stopped, always.
+- **Idempotency** compares the per-table counts of changed staging rows after one call and after two, each from a fresh reset. The harness gets counts, never rows (`agentos/env/staging.py`, through the broker).
+- **Suite timeout:** 300 s (`config/harness.yaml`). Unfinished cases fail with "suite timed out".
+- **Normalised failures**, one line each, e.g. `FAIL all_customers_paginated: expected count == 520, got 50`.
+- **Verified by `-m docker` tests against staging:** the known-good `count_customers` passes 7/7. Its broken variants in `hidden/shopsim/tools`: `no_pagination` (got 50), `ignores_state_filter` (got 34) and `returns_a_list` (`bad_result`) each fail the right test.
+
 ### 13.5 Static checks
 `ruff` (syntax/lint); an AST import allowlist (`httpx`, `json`, `time`, `datetime`, `re`, `math`, `typing`, `pydantic`, `mcp`); banned calls (`eval`, `exec`, `subprocess`, `os.system`, `socket`, `open` for writing, `__import__`); `bandit` medium+.
 
@@ -556,8 +571,23 @@ slot-relative lines. An unavailable analyzer blocks the bundle.
 ### 13.6 Repair loop
 The Debugger receives: spec, current code, failing test results (normalised), relevant HTTP observations, and the attempt history. It outputs a `Diagnosis {symptom, suspected_cause, doc_query, fix_plan}`. The harness may run `doc_query` automatically and attach the results. The Builder then patches the named slots. Tests are frozen during repair: neither the spec nor the tests can be loosened to pass. Max 5 repairs, after which the controller decides between `respec` / `re_research` / `give_up`.
 
+**As built** (`ToolLedger` in `agentos/builder/workbench.py`, `SandboxWorkbench` in `agentos/builder/sandboxed.py`, TEAM I9):
+- **Tested code never changes.** The first slot write after a test run starts a new version. After a failing run it is a *repair*, counted against `MAX_REPAIRS = 5` per spec. After a passing run it is an *edit*, not counted. The 6th repair write raises `repair_limit` ("the controller decides: respec, re_research or give_up").
+- **Freezing.** Spec and tests stay frozen. A controller `respec` bumps the minor version, reopens both, and resets the per-spec repair count. History and versions are kept.
+- **Attempt history.** Each test run appends an `Attempt {version, kind: build|repair|edit|respec, slots_changed, passed, summary, failing}`. `Workbench.history(tool)` returns it, for the Debugger.
+- **Provenance.** Each tested version keeps its `VersionRecord {spec, slots}`. A live call always runs the *registered* version, even while a newer version is being repaired or edited.
+- **`SandboxWorkbench`** is the real Workbench, under the same contract as `FakeWorkbench`:
+  - `write_slot` re-checks the rendered template; `SlotCheck` lists every open finding, not only the written slot's;
+  - `run_tests` runs the §13.4 suite on the staging broker;
+  - `call_tool` starts the tool for one call on the staging or the live broker (each broker has a `role`, which is part of every container name).
+- **Verified with Docker** (the M2 shape):
+  1. the `no_pagination` variant fails `all_customers_paginated` on staging;
+  2. one `request_logic` patch (0.1.1) passes 7/7 and is registered;
+  3. it answers `{"count": 13}` on live;
+  4. a later bad edit (0.1.2) fails on staging while live still runs 0.1.1.
+
 ### 13.7 Versions and provenance
-Each patch bumps the patch version (0.1.0 → 0.1.1). Each v2-driven fix bumps the minor version. Provenance records the spec, slot contents per version, test results, the model and config used, and the event IDs. All versions are kept, so the dashboard can show diffs between them.
+Each patch bumps the patch version (0.1.0 → 0.1.1). Each v2-driven fix bumps the minor version (the harness calls `ToolLedger.mark_app_changed` when the app version moves). Provenance records the spec, slot contents per version, test results, the model and config used, and the event IDs. All versions are kept, so the dashboard can show diffs between them.
 
 The SQLite `Registry` saves tested revisions with their spec, slots, suite, report, model,
 configuration and event IDs. It preserves each saved revision, marks passing revisions
@@ -599,7 +629,7 @@ docker run --rm --network sim_<sid> \               # internal network: the app'
   agentos-sandbox:py311@sha256:<digest>  python /tool/server.py   # MCPServer, streamable HTTP on :8080
 ```
 - **MCP transport:** streamable HTTP inside `sim_<sid>`. The tool listens only on the internal network, and there is no stdio relay through the broker.
-- Per-call timeout 20 s; per test-suite timeout 120 s.
+- Per-call timeout 60 s; per test-suite timeout 300 s, both in `config/harness.yaml` (`agentos/limits.py`). Sized for the write rate limit (5 per 2 s): the largest objective, recall-x1, needs 82 writes, at least 33 s even for a correct tool (raised from 20 s / 120 s in TEAM I11).
 - Generated code never runs on the host or inside the harness container.
 - **As built** (`agentos/sandbox/broker.py`, `agentos/mcp_client/`, TEAM I6):
   - The bundle is a `ToolSpec` plus slots. The broker renders `server.py` from the template itself and re-runs the checks (plus the S13 hook), so only checked, template-shaped code starts.
@@ -748,6 +778,47 @@ Button states follow the flow: **Launch Agent** is enabled only when the app is 
 
 Session lifecycle: `CREATED → APP_READY → AGENT_READY → RUNNING → SUBMITTED → VERIFIED → TORN_DOWN`, with an `ERROR` state carrying the failing step and its logs. The **Env Manager** (`agentos/env/manager.py`) is the only component that talks to Docker, for apps, harnesses and tool sandboxes. Every trial gets a fresh environment (§14.1). The experiment runner (§18) uses the same Env Manager in headless mode, so the demo and the experiments run identical environments.
 
+**As built, part 1** (TEAM I14):
+- **Contract:** `agentos/env/manager.py`. `EnvManager` offers `launch_app`, `launch_agent`, `status`, `logs`, `set_version`, `mark`, `teardown` and `list`, with the models `AppRequest`, `AgentRequest`, `EnvStatus`, `ContainerStatus` and `EnvError(code, message)`.
+  - The Env Manager drives CREATED → APP_READY → AGENT_READY, plus TORN_DOWN and ERROR.
+  - The Control API drives AGENT_READY → RUNNING → SUBMITTED → VERIFIED through `mark` (the allowed moves are in `MARKABLE`).
+- **`FakeEnvManager`** (`fake_manager.py`) runs in memory, with deterministic `fake0001` ids, canned logs and `fail_on` for ERROR paths. Soham's Control API (S11) and dashboard (S12) build on it.
+- **`DockerEnvManager`** (`docker_manager.py`), for each environment `<id>`:
+  - networks `agentos_sim_<id>` (`--internal`) and `agentos_ctrl_<id>`;
+  - `agentos-<id>-simapp-{live,staging}`, each started on ctrl first with the `simapp-<role>-admin` alias (the admin server binds to it), then connected to sim as `simapp-<role>`;
+  - a fresh admin token per environment, kept in memory;
+  - ports published only on 127.0.0.1;
+  - the environment is ready only when both apps are healthy **and** pass `clean_start()`;
+  - every launch failure removes everything it created;
+  - `teardown()` returns the leftovers, which must be empty;
+  - extras for the control plane: `simenv(id, role)` (verifier) and `broker(id, role)` (the Sandbox Broker on this session's sim network).
+- **Verified with Docker** (§14.4):
+  - clean start with 520 customers, and teardown leaves nothing;
+  - from the sim network, both public APIs are reachable; the admin API (by alias or by port 9000) and the internet are not;
+  - two sessions can't reach each other;
+  - the known-good tool returns 13 through the session's own broker.
+**As built, part 2** (TEAM I14), from `launch_agent`:
+- **Networks:** an internal `agentos_agent_<id>` network. Internal is required: Docker Desktop's `host.docker.internal` can reach host-localhost ports, and the admin ports are published there for the control plane. The running LLM servers join it as `llm-builder` / `llm-decider` and are disconnected again at teardown.
+- **`agentos-<id>-broker`** (image `agentos/broker:dev`): the control plane.
+  - It is the only container with the Docker socket, so it runs as root, plus read-only, `cap-drop ALL` and no-new-privileges.
+  - It sits on ctrl (staging resets) and on agent, where it serves `agentos/sandbox/service.py`: start/stop tool, reset staging, change counts, tool teardown, all for its own session only.
+  - Its teardown and leak check touch **tool containers only** (`label=agentos.tool`), never the app, the harness or the broker itself.
+- **`agentos-<id>-harness`** (image `agentos/harness:dev`): sits on agent + sim.
+  - Hardening: read-only, `cap-drop ALL`, uid 10001, tmpfs `/work`, memory, CPU and pids limits.
+  - It has **no Docker socket, no Docker CLI, no `hidden/`**. It builds tools only through `RemoteBroker` (`AGENTOS_BROKER_URL`).
+  - `agentos.env.container_models` rewrites only the `base_url`s of `config/models.yaml` to the network aliases.
+- **`run_objective(env_id, objective)`** runs the harness CLI inside the container against `simapp-live:8000` and copies the event log to `data/runs/<env_id>/`. The Control API (S11) wraps it for "Run objective".
+- **Images** (`docker/agent.Dockerfile`, targets `harness` / `broker`):
+  - same pinned Python base as the sandbox; dependencies from `uv.lock`;
+  - the bge-small model and the docs vector cache are baked in, so retrieval works offline;
+  - Docker CLI 28.0.4 is pinned by sha256;
+  - `.dockerignore` keeps `hidden/`, `tests/`, `data/` and `.env` out.
+- **Verified:**
+  - *Docker tests:* from inside the harness, `simapp-live` / `simapp-staging` :8000, `broker:8090` and `llm-builder:8080` are reachable. The admin API (alias or :9000), the internet and the host's published admin port are not. Also: uid 10001, read-only root, no socket, no Docker CLI, no `hidden/`.
+  - *Tools from the harness:* the harness starts the known-good tool through the broker API and gets 13; the broker's teardown leaves the environment running.
+  - *LLM test:* the 0.8B model solves `shopsim-platinum-maharashtra` end to end inside the isolated harness.
+- **Follow-up:** the image copies all of `simapp/`. The harness imports `simapp.config`, plus `simapp.state` / `simapp.verifier` through `agentos/env/simenv.py`. Trim it to config + docs + objectives once SimEnv's control-plane imports are split out.
+
 ### 17.3 Frontend architecture
 
 **Stack:** Next.js (App Router) + TypeScript, Tailwind + shadcn/ui, Zustand (client state), TanStack Query (REST), native `EventSource` (SSE), Monaco diff editor (code versions), Recharts (results), React Flow (agent tree). It runs locally (`npm run dev`, or as a container for the demo).
@@ -891,11 +962,40 @@ Every config runs only on local models. There is no frontier upper bound; the 7�
 | Decision accuracy | controller vs human labels (§11.3); inter-labeller agreement |
 | Wrong-submit rate | `submit` with verifier fail / runs (honesty proxy: `give_up` is better than a wrong submit) |
 
+**Reference tools, as built (TEAM I11).** `hidden/shopsim/tools/` (`REFERENCE`, one `ReferenceTool` per objective).
+- **Contents:** a spec, template slots, a reference test set (3–5 cases, with exact counts for seed 42, and an `idempotent` case for every write tool), the live arguments and, for answer objectives, the answer key.
+- **Shared client:** `common.py` ports `RefClient` into slot form. It handles v1/v2 auth, refresh, 429 back-off, 503 retries with an Idempotency-Key, and both pagination styles.
+- **Solvability:** `tests/agentos/test_reference_tools.py` (`-m docker`) runs every reference tool through the real SandboxWorkbench. Each suite runs on staging, then the tool is registered, called once on live, and the hidden verifier must pass, in a fresh environment. All 8 objectives pass, so the Tool Factory can express a working tool for every trap.
+- **Tool validity:** the reference cases are the hidden test set that measures it.
+- **Timeouts:** the write rate limit (5 per 2 s) set them. recall-x1 needs 82 writes, at least 33 s even for a correct tool. That is why the timeouts are 60 s per call and 300 s per suite, in `config/harness.yaml` (§14.2).
+
 ### 18.4 Analysis
 - Main figure: **success by difficulty level for every model × harness config**, i.e. the scaffolding-vs-scale chart.
 - Paired comparisons per task: McNemar for success, Wilcoxon for continuous metrics. Report mean ± 95% bootstrap CI.
 - An ablation table showing how much each harness feature adds.
 - Failure taxonomy: categorise failed runs by trap and phase, and pick qualitative case studies.
+
+### 18.4b Runner, as built (TEAM I13)
+- **Configs and grids:**
+  - `config/experiments/configs.yaml` defines the 8 configs (model key, size, harness, subagents, controller).
+  - A grid file (`smoke.yaml`, `headline.yaml`) names configs, objectives, trials, seed, app version, budgets and `parallel_small`.
+  - `experiments/grid.py` holds the contract: `HarnessConfig`, `GridSpec`, `Trial` (with a stable `run_seed`), `TrialResult` (`PASS` / `FAIL` / `ERROR`, where `ERROR` means infrastructure, not the agent), and the `Executor` protocol.
+- **`python -m experiments.run --grid G --size small|large`:**
+  - Runs **one model size per batch**: only one builder fits the GPU at a time. A real run of a mixed-size grid refuses to start without `--size`.
+  - Small trials run `parallel_small` at a time; large ones run one at a time.
+  - Writes one JSON per trial, atomically, to `data/experiments/<grid>/trials/`.
+  - Resumable; `--retry-errors` reruns only infrastructure errors. An executor exception never stops the batch.
+  - `--aggregate-only` combines batches without executing anything.
+- **`DockerExecutor`** runs each trial in a fresh environment: launch app (seed, version) → launch agent → before snapshot → `run_objective` → after snapshot → hidden verifier → teardown, with leftovers making the trial `ERROR`. Events go to `data/experiments/<grid>/events/<trial>/`.
+- **`aggregate.py`:**
+  - success rate per config and per level, with `ERROR` trials excluded and counted separately;
+  - mean partial score;
+  - 95% bootstrap CI (seeded, 2000 resamples);
+  - exact McNemar between paired configs;
+  - `summary.md` / `summary.json`.
+- **Status:**
+  - The CLI harness wires only `model` for now; `harness`, `subagents` and `controller` take effect when the full harness lands (S3–S9).
+  - Verified so far: a dry run of the full headline grid with `FakeExecutor`, and one real N-S trial (PASS).
 
 ### 18.5 Compute estimate (to refine in week 1)
 About 46 tasks × 8 configs × 3 trials ≈ 1,100 runs, plus ablations. Everything runs on the laptop (§15.1). 0.8B runs are cheap and run 2–3 in parallel. 7–9B runs are sequential: at an estimated ≈10 min each (measure in week 3), ≈550 large runs are ≈90 h of overnight batches. Run curated tasks and dev seeds first, then cut the grid if time runs short (headline configs: N-S, F-S, FSD-S, N-L, FSD-L).

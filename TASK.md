@@ -14,9 +14,9 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 
 | Who | Next up | Why it's first |
 |---|---|---|
-| Ishan | I7 → I9 (the real Workbench), then I14 Env Manager | M2 (week 6) needs a tool built, tested and repaired in the sandbox |
-| Soham | S3–S6: single-lead write workflow through staging, repair and self-check | Scripted end-to-end coverage with FakeWorkbench. Live execution needs the real Workbench. |
-| Soham | Connect the SQLite registry to the real Workbench (S14) | The checker is wired into the Broker. The registry API is available for tested revisions. |
+| Ishan | I10 prompts (`builder`, `test_writer`, `debugger`), tuned on live 0.8B runs; then I12 AppForge | environment, reference tools and experiment runner are done; the Tool Factory now needs its prompts |
+| Soham | S7–S9: prompts, subagent manager and controller | The single-lead write path is wired to the isolated session broker. Live objective acceptance is still pending. |
+| Soham | Control API and dashboard integration (S11–S12, S14) | Connect the replay and Tool Studio to real session artifacts when the APIs are ready. |
 | Both | Decide the open questions on PR #10 (FactorySim) | blocks the demo-app plan |
 
 ---
@@ -58,13 +58,13 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | I3 | Corrections memory: evidence check, priority retrieval, per-version store | ✅ | PR #13. Grounded, deterministic check (PLAN §12.2); per-version store; export/load for carry-over. Harness: wrap the bus sink in `EvidenceLog`, pass `evidence=log.get` |
 | I4 | Tool template `server.py.j2` + slot rendering + per-slot re-check | ✅ | PR #14. Error envelope, signature from `input_schema`, slot-level findings; verified under MCP SDK 2.3.0 in the sandbox (PLAN §13.3) |
 | I6 | Sandbox Broker + MCP client (streamable HTTP) | ✅ | PR #15. Renders + re-checks bundles itself, fixed hardened profile, session labels + leak check, dev relay; known-good tool returns 13 from staging through MCP; isolation tested. Broker HTTP API + per-session networks come with I14 |
-| I7 | Tests-as-data runner + built-in tests + failure normalisation | ⏳ | |
-| I9 | Repair mechanics: frozen tests/spec, slot patching, version bumps | ⏳ | `ToolLedger` already enforces the rules (PR #2) |
+| I7 | Tests-as-data runner + built-in tests + failure normalisation | ✅ | PR #16. Known-good tool 7/7 on staging; 3 broken variants fail the right tests; staging resets + change counts through the broker |
+| I9 | Repair mechanics: frozen tests/spec, slot patching, version bumps | ✅ | PR #17. Repair limit (5/spec), attempt history, per-version provenance; real `SandboxWorkbench` (Docker: broken tool → repair → register → live answer 13). Soham: `Workbench.history()` + `repair_limit` are new in the contract |
 | I10 | Prompts: `builder`, `test_writer`, `debugger` | ⏳ | tuned with live runs on the laptop |
-| I11 | Hidden reference tool set ("tool validity") | 🟡 | started: `hidden/shopsim/tools/` has `count_customers` (PR #14) |
+| I11 | Hidden reference tool set ("tool validity") | ✅ | PR #21. 8 reference tools, one per objective; every one passes its suite on staging and the hidden verifier on live through the SandboxWorkbench. Timeouts raised to 60 s / 120→300 s (`config/harness.yaml`) for the write rate limit |
 | I12 | AppForge: generated apps, docs, objectives, solvability check | ⏳ | 3 weeks; dev/test seeds kept apart |
-| I13 | Experiment runner: grid, budgets, laptop scheduling, aggregation | ⏳ | |
-| I14 | Env Manager: per-session networks, fresh containers per trial, leak check | ⏳ | contract (`EnvManager` + fake) due by week 5 |
+| I13 | Experiment runner: grid, budgets, laptop scheduling, aggregation | ✅ | PR #20. One size per batch (guarded), resumable atomic per-trial JSON, `--aggregate-only`, bootstrap CI + McNemar; real N-S trial PASS. Harness flags take effect with S3–S9 |
+| I14 | Env Manager: per-session networks, fresh containers per trial, leak check | ✅ | PR #18: contract + `FakeEnvManager` + app environment. PR #19: agent environment (internal agent network + LLMs, broker container with the only Docker socket + HTTP API, isolated harness), `run_objective`; 0.8B solves an L1 objective inside the isolated harness |
 | I15 | GPU model serving (CUDA llama.cpp, small/large profiles, 9B checkpoint) | ✅ | PR #8, #12. Small 257 tok/s, 3.1 GB; large 58 tok/s, 5.7 GB. VM crash fixed with `--load-mode none` (PLAN §15.1) |
 | I16 | Live runs + recordings for both tracks | 🟡 | PR #8, #12. Recorder + replay ✅; 0.8B and 9B recordings ✅ (each: 1 pass, 2 budget-exhausted; 9B replies bit-identical across sessions). Ongoing: milestone live checks |
 | I17 | 💡 Laya decision model: dataset, fine-tune, evaluate | ⏳ | PLAN §11.4; weeks 7–9; needs S9 decision logging |
@@ -76,7 +76,7 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | S1 | Event bus + JSONL sink + event schemas | ✅ | PR #4 |
 | S2 | `LLMClient` + CPU llama.cpp profile | ✅ | PR #4. GPU serving moved to Ishan (I15) |
 | S3 | Action union + per-phase schemas + grammar check | 🟡 | Read-only and single-lead write schemas. The 0.8B smoke tests passed for every write phase. |
-| S4 | Agent loop, phase state machine, dispatch | 🟡 | Read-only and single-lead write loops. Real Workbench and subagent integration pending. |
+| S4 | Agent loop, phase state machine, dispatch | 🟡 | Read-only and single-lead write loops use the isolated CLI. Live write acceptance and subagent integration are pending. |
 | S5 | Context manager + observation normalisation | 🟡 | Configurable write context sections, priority for verified corrections, normalised probe and test observations |
 | S6 | Parser, repair prompts, guards, `api_probe` (GET-only) | 🟡 | Single-lead guards cover invalid replies, repetition, budgets, frozen repairs and live execution |
 | S7 | Lead + `researcher` prompts | 🟡 | read-only prompts exist; tune with I16 recordings (2 of 3 objectives run out of budget) |
@@ -86,7 +86,7 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | S11 | Control API (FastAPI + SSE, record/replay) | ⏳ | against `FakeEnvManager` |
 | S12 | Frontend (Next.js) | 🟡 | FactorySim M4 fixture replay follows the proposal in `alternative.md`. The Control API and simulator projector feed are pending. |
 | S13 | Static checks (`check_slot`) | ✅ | Source-only AST checks, Ruff and Bandit. The Sandbox Broker checks every bundle before starting Docker. |
-| S14 | Registry (SQLite) | 🟡 | Tested revisions, provenance, registration and slot diffs persist in SQLite. Real Workbench and Tool Studio integration are pending. |
+| S14 | Registry (SQLite) | 🟡 | The isolated write CLI records tested revisions, provenance and registration in SQLite. Tool Studio integration is pending. |
 
 ## Shared (weeks 10–12)
 

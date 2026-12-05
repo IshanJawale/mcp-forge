@@ -4,7 +4,16 @@ Owner: Ishan (TEAM.md). PLAN.md §13. Status: contract + fake done; real Workben
 """
 
 from agentos.builder.fake import FakeWorkbench, fail_report, pass_report, static_fail_report
-from agentos.builder.workbench import MIN_TEST_CASES, ToolLedger, Workbench, WorkbenchError, bump
+from agentos.builder.workbench import (
+    MAX_REPAIRS,
+    MIN_TEST_CASES,
+    Attempt,
+    ToolLedger,
+    VersionRecord,
+    Workbench,
+    WorkbenchError,
+    bump,
+)
 
-__all__ = ["MIN_TEST_CASES", "FakeWorkbench", "ToolLedger", "Workbench", "WorkbenchError", "bump", "fail_report",
+__all__ = ["MAX_REPAIRS", "MIN_TEST_CASES", "Attempt", "VersionRecord", "FakeWorkbench", "ToolLedger", "Workbench", "WorkbenchError", "bump", "fail_report",
            "pass_report", "static_fail_report"]
