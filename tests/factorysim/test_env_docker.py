@@ -44,7 +44,7 @@ async def solve(objective: str):
         wb = SandboxWorkbench(env_id, mgr.broker(env_id, "staging", expose_on_host=True),
                               mgr.broker(env_id, "live", expose_on_host=True), via_host=True)
         await wb.write_spec(ref.spec)
-        for slot, code in ref.slots.items():
+        for slot, code in ((s, c) for s, c in ref.slots.items() if c.strip()):  # empty slots stay unwritten
             assert (await wb.write_slot(ref.spec.tool_name, slot, code)).ok  # type: ignore[arg-type]
         await wb.write_tests(ref.spec.tool_name, [TestCase.model_validate(c) for c in ref.cases])
         report = await wb.run_tests(ref.spec.tool_name)

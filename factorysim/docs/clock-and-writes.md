@@ -8,7 +8,7 @@ The plant runs on a discrete clock measured in **ticks**. One tick is 15 simulat
 
 `GET` requests never advance the clock. You can read the plant as often as you like and it will look the same until something is written. There is no rate limit on reads.
 
-## Every successful write advances the line by one tick
+## Every successful write that changes the plant advances it by one tick
 
 Each successful `POST` applies its change and then lets the plant run for **one tick** before the response is returned. Consequences:
 
@@ -16,6 +16,7 @@ Each successful `POST` applies its change and then lets the plant run for **one 
 - A recovery that needs five writes takes five ticks. Batches keep moving, queues keep filling and machines keep heating while you work, so order your writes by urgency.
 - A failed write (any `4xx` or `5xx`) does not advance the plant.
 - A replayed write (same `Idempotency-Key`, see Idempotency) does not advance the plant either.
+- A write that changes nothing (for example setting a line to the feed rate it already has) is a no-op: it succeeds, returns the current state and does not advance the plant. Re-applying a recovery that is already in place therefore leaves the plant exactly as it was.
 
 ```json
 {"line": {"id": "LINE-A", "feed_rate": 0.65, "...": "..."}, "tick": 13}

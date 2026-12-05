@@ -251,7 +251,7 @@ def create_app(state: FactoryState) -> FastAPI:
     # ------------------------------------------------------------ writes
     async def write(request: Request, apply: Callable[[Any], Callable[[], dict[str, Any]]],
                     model: type[BaseModel] | None = None) -> JSONResponse:
-        """Idempotent write: apply the change, advance the clock, store the response under the key."""
+        """Idempotent write: apply the change, advance the clock if it changed anything, store the response."""
         key = request.headers.get("idempotency-key")
         if not key or len(key) > 255:
             raise ApiError(400, "idempotency_key_required",
@@ -273,9 +273,11 @@ def create_app(state: FactoryState) -> FastAPI:
                 bump("writes_replayed")
                 return JSONResponse(stored.body, status_code=stored.status, headers={"Idempotent-Replay": "true"})
             payload = validate(model, body) if model is not None else None
+            before = state.engine.snapshot().model_dump_json()
             render = apply(payload)
-            state.advance(state.config.ticks_per_write)
-            state.writes += 1
+            if state.engine.snapshot().model_dump_json() != before:  # a write that changes nothing is a no-op:
+                state.advance(state.config.ticks_per_write)            # the plant does not run on it
+                state.writes += 1
             result = render()
             state.idempotency[key] = StoredResponse(fingerprint, 200, result)
         return JSONResponse(result)

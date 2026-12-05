@@ -306,7 +306,7 @@ class DockerEnvManager:
                 return await self._fail(rec, "launch_app: clean start failed: " + "; ".join(problems))
             rec.clean_start = True
             live_snapshot = await rec.simenvs["live"].snapshot()
-            rec.row_counts = {table: len(rows) for table, rows in live_snapshot.items()}
+            rec.row_counts = {table: len(rows) for table, rows in live_snapshot.items() if isinstance(rows, list)}
             rec.networks = [sim, ctrl]
             rec.state = "APP_READY"
             return self._status(rec, await self._containers(env_id))

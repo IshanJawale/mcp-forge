@@ -9,11 +9,21 @@ from __future__ import annotations
 from agentos.env.simenv import SimEnv, Snapshot
 
 
+def _rows(section: object) -> dict:
+    """One snapshot section as {key: row}: ShopSim tables are {pk: row}; FactorySim lists are keyed by `id`;
+    a scalar section (tick, seed) is one row."""
+    if isinstance(section, dict):
+        return section
+    if isinstance(section, list):
+        return {item.get("id", i) if isinstance(item, dict) else i: item for i, item in enumerate(section)}
+    return {"": section}
+
+
 def table_changes(before: Snapshot, after: Snapshot) -> dict[str, int]:
     """Rows added, removed or modified per table (tables with no change are left out)."""
     out: dict[str, int] = {}
     for table in sorted(set(before) | set(after)):
-        a, b = before.get(table, {}), after.get(table, {})
+        a, b = _rows(before.get(table, {})), _rows(after.get(table, {}))
         changed = sum(1 for pk in set(a) | set(b) if a.get(pk) != b.get(pk))
         if changed:
             out[table] = changed
