@@ -121,7 +121,7 @@ async def docker_cli(args: list[str], timeout: float = 60.0) -> tuple[int, str, 
 
 def sandbox_profile(config: BrokerConfig) -> list[str]:
     """The fixed hardening flags (PLAN §14.2). Same for every tool; not configurable per request."""
-    return ["--read-only", "--tmpfs", f"/tmp:size={config.tmp_size}", "--memory", config.memory,
+    return ["--read-only", "--tmpfs", f"/tmp:size={config.tmp_size}", "--memory", config.memory,  # nosec B108  # a tmpfs mount flag for the sandbox, not a host temp file
             "--cpus", config.cpus, "--pids-limit", str(config.pids_limit), "--cap-drop", "ALL",
             "--security-opt", "no-new-privileges", "--user", "10001:10001"]
 
@@ -189,21 +189,23 @@ class SandboxBroker:
             handle = await self._start_relay(handle, labels)
         return handle
 
-    async def _wait_ready(self, handle: ToolHandle) -> None:
-        probe = f"import socket; socket.create_connection(('127.0.0.1', {self.config.mcp_port}), 1)"
+    async def _wait_ready(self, handle: ToolHandle, container: str | None = None, host: str = "127.0.0.1") -> None:
+        """Wait until, from inside `container` (default: the tool), `host` accepts connections on the MCP port."""
+        target = container or handle.container
+        probe = f"import socket; socket.create_connection(({host!r}, {self.config.mcp_port}), 1)"
         deadline = asyncio.get_running_loop().time() + self.config.start_timeout_s
         while asyncio.get_running_loop().time() < deadline:
-            running = (await self._run("inspect", "-f", "{{.State.Running}}", handle.container, ok=False)).strip()
+            running = (await self._run("inspect", "-f", "{{.State.Running}}", target, ok=False)).strip()
             if running != "true":
-                logs = await self._run("logs", "--tail", "20", handle.container, ok=False)
+                logs = await self._run("logs", "--tail", "20", target, ok=False)
                 await self.stop_tool(handle)
-                raise BrokerError("start_failed", f"the tool exited during start-up: {logs.strip()[-500:]}")
-            code, _, _ = await self._docker(["exec", handle.container, "python", "-c", probe], 10.0)
+                raise BrokerError("start_failed", f"{target} exited during start-up: {logs.strip()[-500:]}")
+            code, _, _ = await self._docker(["exec", target, "python", "-c", probe], 10.0)
             if code == 0:
                 return
             await asyncio.sleep(0.25)
         await self.stop_tool(handle)
-        raise BrokerError("start_timeout", f"the tool did not listen on :{self.config.mcp_port} in time")
+        raise BrokerError("start_timeout", f"{target} did not listen on :{self.config.mcp_port} in time")
 
     async def _start_relay(self, handle: ToolHandle, labels: list[str]) -> ToolHandle:
         relay = f"{handle.container}-relay"
@@ -212,6 +214,10 @@ class SandboxBroker:
                         *sandbox_profile(self.config), "-e", f"TARGET_HOST={handle.container}",
                         "-e", f"TARGET_PORT={self.config.mcp_port}", self.config.image, "python", "-c", RELAY)
         await self._run("network", "connect", self.config.network, relay)
+        # The relay must listen before the URL is handed out: on Linux, Docker's port proxy accepts a connection
+        # to a not-yet-listening container and then drops it (an MCP ReadError); Docker Desktop hides this race.
+        await self._wait_ready(handle, relay)                     # the relay listens
+        await self._wait_ready(handle, relay, host=handle.container)  # and reaches the tool on the sim network
         port = (await self._run("port", relay, str(self.config.mcp_port))).strip().splitlines()[0].rsplit(":", 1)[1]
         return handle.model_copy(update={"relay": relay, "host_url": f"http://127.0.0.1:{port}/mcp"})
 

@@ -42,6 +42,7 @@ Working now:
 uv sync
 uv run pytest                                  # all tests (no Docker/LLM needed), ~1 min
 uv run ruff check .
+uv run bandit -r agentos simapp experiments appforge -ll -q   # security scan; reviewed exceptions: `# nosec <id>  # reason`
 uv run simapp serve                            # ShopSim: API :8000, admin :9000 (X-Admin-Token)
 uv run simapp snapshot --out data/seed42.json
 docker compose up -d simapp-live simapp-staging
@@ -95,3 +96,4 @@ cd dashboard && npm install && npm run dev
 - LLM-dependent tests use recorded responses (replay log); live-model tests are marked `@pytest.mark.llm`.
 - Prompts live in `agentos/**/prompts/*.md`, follow the AGENT.md skeletons, and stay short (small-model budget).
 - Keep changes small, and reference the PLAN.md section they implement.
+- **CI (GitHub Actions):** `ci.yml` runs ruff, bandit, pytest (3.11 + 3.12) and policy checks (no `hidden` imports or mounts, no LLM SDKs in `uv.lock`, no AI co-author lines) on every PR; `docker.yml` builds the images and runs the `docker` tests when container-related paths change (or by hand). Keep both green before merging.

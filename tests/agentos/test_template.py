@@ -123,6 +123,9 @@ for args in ({"tier": "platinum"}, {"tier": "PLATINUM"}):
 @docker
 def test_rendered_tool_loads_under_the_real_sdk_in_the_sandbox(tmp_path):
     (tmp_path / "server.py").write_text(render(SPEC, SLOTS).source, encoding="utf-8")
+    # The sandbox runs as uid 10001: on Linux the pytest tmp dir (0700) must be readable by it.
+    tmp_path.chmod(0o755)
+    (tmp_path / "server.py").chmod(0o644)
     out = subprocess.run(["docker", "run", "--rm", "--network", "none", "--read-only", "--cap-drop", "ALL",
                           "--security-opt", "no-new-privileges", "-e", "APP_BASE_URL=http://simapp-staging:8000",
                           "-e", "APP_API_KEY=x", "-v", f"{tmp_path}:/tool:ro", SANDBOX_IMAGE, "python", "-c", PROBE],

@@ -1,0 +1,76 @@
+# Docker integration: builds every image and runs the `docker` tests (SimEnv against compose, sandbox hardening,
+# broker, Env Manager isolation, reference tools on staging). No GPU or model server: llm tests stay skipped.
+# Path-filtered to save Actions minutes (private repo); run it by hand from the Actions tab any time.
+name: Docker integration
+
+on:
+  pull_request:
+    paths:
+      - "docker/**"
+      - "docker-compose.yml"
+      - ".dockerignore"
+      - "agentos/env/**"
+      - "agentos/sandbox/**"
+      - "agentos/mcp_client/**"
+      - "agentos/builder/**"
+      - "templates/**"
+      - "simapp/**"
+      - "hidden/**"
+      - "tests/agentos/**"
+      - "config/harness.yaml"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/docker.yml"
+  push:
+    branches: [main]
+    paths:
+      - "docker/**"
+      - "docker-compose.yml"
+      - "agentos/env/**"
+      - "agentos/sandbox/**"
+      - "simapp/**"
+      - "uv.lock"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integration:
+    name: Images + docker tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          python-version: "3.11"
+      - run: uv sync --locked
+      - name: Build images
+        run: |
+          docker build -f docker/sandbox.Dockerfile -t agentos/sandbox:dev .
+          docker build -f docker/agent.Dockerfile --target harness -t agentos/harness:dev .
+          docker build -f docker/agent.Dockerfile --target broker -t agentos/broker:dev .
+          docker compose build simapp-live
+      - name: Start SimApp (live + staging)
+        run: docker compose up -d --wait simapp-live simapp-staging
+      - name: Docker tests
+        env:
+          AGENTOS_RUN_DOCKER: "1"
+        run: uv run pytest -p no:cacheprovider -m "docker and not llm" -rs
+      - name: Leftover session containers (the Env Manager must clean up)
+        if: always()
+        run: |
+          docker ps -a --filter label=agentos.session --format '{{.Names}} {{.Status}}'
+          test -z "$(docker ps -aq --filter label=agentos.session)"
+      - name: SimApp logs on failure
+        if: failure()
+        run: docker compose logs --tail 100 simapp-live simapp-staging
+      - name: Tear down
+        if: always()
+        run: docker compose down -v --remove-orphans

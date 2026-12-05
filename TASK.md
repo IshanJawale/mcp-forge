@@ -46,6 +46,7 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | Week-1 contracts + fakes (`ToolSpec`/tests/reports, `Workbench` + `ToolLedger`, `DocsIndex` + chunker) | ✅ | PR #2 |
 | Hardware split: GPU work on Ishan's laptop, Soham CPU-only | ✅ | PR #6 |
 | A1 poster (first version) | ✅ | canvas artifact; FORGE version in `poster/` (not committed yet) |
+| CI: GitHub Actions (ruff, bandit, pytest 3.11/3.12, policy checks; Docker integration on container changes), Dependabot for actions, PR template | ✅ | PR #27, `.github/` |
 
 ---
 

@@ -887,7 +887,7 @@ def seed_database(conn: sqlite3.Connection, seed: int) -> None:
             continue
         cols = list(table_rows[0].keys())
         conn.executemany(
-            f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",
+            f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})",  # nosec B608  # table and columns come from the seed schema; values are bound
             [tuple(r[c] for c in cols) for r in table_rows],
         )
     conn.commit()
