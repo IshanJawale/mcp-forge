@@ -5,20 +5,33 @@ Launch App starts a live and a staging ShopSim container on a per-session contro
 network (public :8000 only). It waits for both healthchecks, verifies both are clean starts, and
 records APP_READY. Everything is labelled `agentos.session=<id>`; teardown removes it all and
 reports any leftovers (leak check). Admin ports are published on 127.0.0.1 only, for the control
-plane. The harness container comes with I14 part 2.
+plane.
 
-Owner: Ishan (TEAM.md). Status: app environment built; harness container in I14 part 2.
+Launch Agent adds an internal `agentos_agent_<id>` network with the shared LLM servers (aliases
+`llm-builder`, `llm-decider`), a per-session **broker** container (control plane: the only one with
+the Docker socket; on ctrl for staging resets and on agent for its narrow HTTP API) and the
+**harness** container (read-only, no capabilities, no Docker, uid 10001) on agent + sim. The harness
+can reach the app's public API, the broker API and the LLM servers, nothing else: both of its
+networks are internal, so neither the internet nor the host (whose localhost holds the admin ports)
+is reachable.
+
+Owner: Ishan (TEAM.md). Status: built (app + agent environments).
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import json
 import re
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Literal, get_args
 from uuid import uuid4
+
+from pydantic import BaseModel
 
 from agentos.env.manager import (
     MARKABLE,
@@ -38,6 +51,20 @@ _ID = re.compile(r"^[a-z0-9]{4,32}$")
 _ROLES: tuple[Literal["live", "staging"], ...] = ("live", "staging")
 _CONTAINER_ROLES = frozenset(get_args(ContainerRole))
 _STDERR_LIMIT = 300
+BROKER_PORT = 8090
+DEFAULT_LLMS = {"llm-builder": "aip2-project-llm-builder-1", "llm-decider": "aip2-project-llm-decider-1"}
+
+
+class RunResult(BaseModel):
+    """One objective run inside the harness container."""
+
+    env_id: str
+    objective: str
+    exit_code: int
+    status: str | None = None  # the harness's outcome: submitted, budget_exhausted, ...
+    answer: object = None
+    events_path: str | None = None  # copied to the host results dir
+    error: str | None = None
 
 
 class _StepError(Exception):
@@ -61,6 +88,7 @@ class _Env:
     clean_start: bool | None = None
     row_counts: dict[str, int] = field(default_factory=dict)
     error: str | None = None
+    llms: list[str] = field(default_factory=list)  # LLM aliases connected to the agent network
 
 
 def _labels(env_id: str) -> list[str]:
@@ -73,6 +101,10 @@ def _sim_net(env_id: str) -> str:
 
 def _ctrl_net(env_id: str) -> str:
     return f"agentos_ctrl_{env_id}"
+
+
+def _agent_net(env_id: str) -> str:
+    return f"agentos_agent_{env_id}"
 
 
 def _app_name(env_id: str, role: str) -> str:
@@ -95,6 +127,11 @@ class DockerEnvManager:
         ready_timeout_s: float = 60.0,
         id_factory: Callable[[], str] | None = None,
         simenv_factory: Callable[[str, str, str], SimEnv] | None = None,
+        harness_image: str = "agentos/harness:dev",
+        broker_image: str = "agentos/broker:dev",
+        llm_containers: dict[str, str] | None = None,  # network alias -> running container name
+        docker_socket: str = "/var/run/docker.sock",
+        results_dir: Path = Path("data/runs"),
     ) -> None:
         self._docker = docker
         self._simapp_image = simapp_image
@@ -103,6 +140,11 @@ class DockerEnvManager:
         self._id_factory = id_factory or (lambda: "e" + uuid4().hex[:10])
         self._simenv_factory = simenv_factory or (lambda public, admin, token: SimEnv(public, admin, token))
         self._envs: dict[str, _Env] = {}
+        self._harness_image = harness_image
+        self._broker_image = broker_image
+        self._llms = DEFAULT_LLMS if llm_containers is None else llm_containers
+        self._docker_socket = docker_socket
+        self._results_dir = results_dir
 
     # ------------------------------------------------------------------ helpers
     async def _step(self, step: str, args: list[str], timeout: float = 120.0) -> str:
@@ -187,7 +229,8 @@ class DockerEnvManager:
 
     async def _close_simenvs(self, rec: _Env) -> None:
         for sim in list(rec.simenvs.values()):
-            await sim.aclose()
+            with contextlib.suppress(Exception):  # a client that can't close must never block container removal
+                await sim.aclose()
         rec.simenvs.clear()
 
     async def _remove_all(self, env_id: str) -> list[str]:
@@ -198,6 +241,11 @@ class DockerEnvManager:
             await self._docker(["rm", "-f", *containers], 120.0)
         _, out, _ = await self._docker(["network", "ls", "-q", *flt], 60.0)
         if networks := out.split():
+            for net in networks:  # shared containers (the LLM servers) must leave before the network goes
+                _, members, _ = await self._docker(
+                    ["network", "inspect", "-f", "{{range .Containers}}{{.Name}} {{end}}", net], 30.0)
+                for member in members.split():
+                    await self._docker(["network", "disconnect", "-f", net, member], 30.0)
             await self._docker(["network", "rm", *networks], 60.0)
         _, out, _ = await self._docker(["volume", "ls", "-q", *flt], 60.0)
         if volumes := out.split():
@@ -256,8 +304,112 @@ class DockerEnvManager:
             return await self._fail(rec, f"launch_app (clean start): {e.code}: {e.message}")
 
     async def launch_agent(self, env_id: str, request: AgentRequest) -> EnvStatus:
-        self._get(env_id)
-        raise EnvError("not_available", "the harness container comes with I14 part 2")
+        rec = self._get(env_id)
+        if rec.state != "APP_READY":
+            raise EnvError("bad_state", f"cannot launch the agent in state {rec.state}")
+        agent_net, labels = _agent_net(env_id), _labels(env_id)
+        broker, harness = f"agentos-{env_id}-broker", f"agentos-{env_id}-harness"
+        hardened = ["--read-only", "--tmpfs", "/tmp", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"]
+        try:
+            await self._step("create agent network", ["network", "create", "--internal", *labels, agent_net], 60.0)
+            rec.networks.append(agent_net)
+            rec.llms = []
+            for alias, container in self._llms.items():
+                code, out, _ = await self._docker(["inspect", "-f", "{{.State.Running}}", container], 10.0)
+                if code == 0 and out.strip() == "true":
+                    await self._step(f"connect {alias}", ["network", "connect", "--alias", alias, agent_net, container])
+                    rec.llms.append(alias)
+            # Broker: control plane. It holds the Docker socket (root on the host), so it runs our code
+            # only, takes tool bundles as data and starts them with the fixed sandbox profile (§14.2).
+            await self._step("start broker", [
+                "run", "-d", "--name", broker, *labels, "--label", "agentos.role=broker",
+                "--network", _ctrl_net(env_id), *hardened, "--user", "0:0",
+                "-v", f"{self._docker_socket}:/var/run/docker.sock",
+                "-e", f"SIMAPP_ADMIN_TOKEN={rec.token}", "-e", "STAGING_ADMIN_URL=http://simapp-staging-admin:9000",
+                self._broker_image, "python", "-m", "agentos.sandbox.service", "--session", env_id,
+                "--network", _sim_net(env_id), "--port", str(BROKER_PORT), "--image", self._sandbox_image,
+            ])
+            await self._step("connect broker", ["network", "connect", "--alias", "broker", agent_net, broker])
+            # Harness: the agent. No Docker, no capabilities, read-only, internal networks only.
+            await self._step("start harness", [
+                "run", "-d", "--name", harness, *labels, "--label", "agentos.role=harness",
+                "--network", agent_net, "--network-alias", "harness", *hardened,
+                "--tmpfs", "/work:uid=10001,gid=10001", "--user", "10001:10001",
+                "--memory", "4g", "--cpus", "2", "--pids-limit", "256",
+                "-e", f"AGENTOS_BROKER_URL=http://broker:{BROKER_PORT}", "-e", f"AGENTOS_SESSION={env_id}",
+                self._harness_image,
+            ])
+            await self._step("connect harness", ["network", "connect", "--alias", "harness", _sim_net(env_id), harness])
+            problem = await self._wait_listening(broker, BROKER_PORT)
+            if problem is not None:
+                return await self._fail(rec, f"launch_agent: {problem}")
+        except _StepError as e:
+            return await self._fail(rec, f"launch_agent ({e.step}): {e.message}")
+        rec.agent = request.model_copy()
+        rec.state = "AGENT_READY"
+        return self._status(rec, await self._containers(env_id))
+
+    async def _wait_listening(self, container: str, port: int) -> str | None:
+        probe = f"import socket; socket.create_connection(('127.0.0.1', {port}), 1)"
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self._ready_timeout_s
+        while loop.time() < deadline:
+            code, out, _ = await self._docker(["inspect", "-f", "{{.State.Running}}", container], 10.0)
+            if code != 0 or out.strip() != "true":
+                return f"{container} exited: {await self._log_tail(container)}"
+            code, _, _ = await self._docker(["exec", container, "python", "-c", probe], 15.0)
+            if code == 0:
+                return None
+            await asyncio.sleep(0.5)
+        return f"{container} did not listen on :{port}: {await self._log_tail(container)}"
+
+    async def run_objective(self, env_id: str, objective_id: str, *, model: str | None = None,
+                            docs: Literal["hybrid", "fake"] = "hybrid", timeout_s: float = 1800.0) -> RunResult:
+        """Run one objective in the harness container (headless; the Control API wraps this for the demo).
+
+        The harness talks to the live app's public API on the sim network and to the LLM servers on the
+        agent network. Its event log is copied to `results_dir/<env_id>/<objective>.jsonl`.
+        """
+        rec = self._get(env_id)
+        if rec.state != "AGENT_READY":
+            raise EnvError("bad_state", f"cannot run an objective in state {rec.state}")
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,80}", objective_id):
+            raise EnvError("bad_objective", f"objective id {objective_id!r} is not a plain id")
+        model = model or (rec.agent.model if rec.agent else "builder-small")
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,40}", model):
+            raise EnvError("bad_model", f"model key {model!r} is not a plain key")
+        self.mark(env_id, "RUNNING")
+        harness = f"agentos-{env_id}-harness"
+        code, out, err = await self._docker([
+            "exec", harness, "sh", "-c",
+            "python -m agentos.env.container_models --dst /work/models.yaml && "
+            f"python -m agentos run --objective {objective_id} --app-url http://simapp-live:8000 "
+            f"--version {rec.app.version} --models /work/models.yaml --model {model} --docs {docs} "
+            "--log-dir /work/runs",
+        ], timeout_s)
+        result = RunResult(env_id=env_id, objective=objective_id, exit_code=code)
+        lines = [line for line in out.splitlines() if line.startswith("{")]
+        if lines:
+            try:
+                summary = json.loads(lines[-1])
+            except ValueError:
+                summary = {}
+            result.status, result.answer = summary.get("status"), summary.get("answer")
+            events = summary.get("events")
+            if isinstance(events, str) and events.startswith("/work/runs/") and events.endswith(".jsonl"):
+                ecode, eout, _ = await self._docker(["exec", harness, "cat", events], 120.0)
+                if ecode == 0:
+                    dest = self._results_dir / env_id / f"{objective_id}.jsonl"
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    dest.write_text(eout, encoding="utf-8")
+                    result.events_path = str(dest)
+        if result.status is None:
+            result.error = (err or out).strip()[-_STDERR_LIMIT:]
+            self.mark(env_id, "ERROR")
+            rec.error = f"run_objective: {result.error}"
+        else:
+            self.mark(env_id, "SUBMITTED")
+        return result
 
     async def status(self, env_id: str) -> EnvStatus:
         rec = self._get(env_id)
@@ -267,8 +419,8 @@ class DockerEnvManager:
         self._get(env_id)
         if container in ("simapp-live", "simapp-staging"):
             name = f"agentos-{env_id}-{container}"
-        elif container == "harness":
-            name = f"agentos-{env_id}-harness"
+        elif container in ("harness", "broker"):
+            name = f"agentos-{env_id}-{container}"
         else:
             raise EnvError("bad_role", f"no {container} container in this environment")
         code, out, err = await self._docker(["logs", "--tail", str(tail), name], 60.0)

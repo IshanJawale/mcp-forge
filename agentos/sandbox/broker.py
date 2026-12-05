@@ -234,18 +234,20 @@ class SandboxBroker:
 
     async def leaked(self, session: str) -> list[str]:
         """Containers and volumes still labelled with the session (PLAN §14.1 leak check)."""
-        flt = f"label={LABEL}={session}"
-        containers = (await self._run("ps", "-a", "--filter", flt, "--format", "{{.Names}}", ok=False)).split()
-        volumes = (await self._run("volume", "ls", "-q", "--filter", flt, ok=False)).split()
+        flt = ["--filter", f"label={LABEL}={session}", "--filter", "label=agentos.tool"]  # tools only
+        containers = (await self._run("ps", "-a", *flt, "--format", "{{.Names}}", ok=False)).split()
+        volumes = (await self._run("volume", "ls", "-q", *flt, ok=False)).split()
         return sorted(containers) + sorted(volumes)
 
     async def teardown(self, session: str) -> list[str]:
-        """Remove everything labelled with the session; returns what is still left (should be empty)."""
-        flt = f"label={LABEL}={session}"
-        containers = (await self._run("ps", "-aq", "--filter", flt, ok=False)).split()
+        """Remove this session's tool containers and volumes; returns what is still left (should be empty)."""
+        # Only this broker's tool containers and volumes (they carry `agentos.tool`): the app, the harness
+        # and the broker itself share the session label and belong to the Env Manager.
+        flt = ["--filter", f"label={LABEL}={session}", "--filter", "label=agentos.tool"]
+        containers = (await self._run("ps", "-aq", *flt, ok=False)).split()
         if containers:
             await self._run("rm", "-f", *containers, ok=False)
-        volumes = (await self._run("volume", "ls", "-q", "--filter", flt, ok=False)).split()
+        volumes = (await self._run("volume", "ls", "-q", *flt, ok=False)).split()
         if volumes:
             await self._run("volume", "rm", "-f", *volumes, ok=False)
         return await self.leaked(session)

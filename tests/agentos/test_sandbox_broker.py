@@ -212,3 +212,11 @@ def test_tool_sandbox_is_isolated(live_tool):
     assert out.returncode == 0, out.stderr
     # uid 10001, read-only tool dir, staging public API yes, admin API no, internet no
     assert out.stdout.split() == ["10001", "yes", "yes", "no", "no", "no"]
+
+
+def test_teardown_and_leak_check_touch_only_tool_containers():
+    """The app, harness and broker share the session label: the broker must never remove them."""
+    docker = FakeDocker()
+    asyncio.run(broker(docker).teardown(SESSION))
+    listings = [c for c in docker.calls if c[0] == "ps" or c[:2] == ["volume", "ls"]]
+    assert listings and all("label=agentos.tool" in c for c in listings)

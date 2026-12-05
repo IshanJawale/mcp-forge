@@ -14,7 +14,7 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 
 | Who | Next up | Why it's first |
 |---|---|---|
-| Ishan | I14 part 2: harness image + `launch_agent` + broker API, then I11 reference tools | M2's Workbench side is done; the demo and grid need the agent in its own container |
+| Ishan | I11 reference tools, then I13 experiment runner (on `DockerEnvManager.run_objective`) | the environment is complete; the grid needs reference tools + the runner |
 | Soham | S3–S6: full action union + grammars, agent loop, context manager, guards | the real harness for M1; builds against the fakes |
 | Soham | `check_slot` + `Registry` interfaces (S13, S14) | contract due by week 3 |
 | Both | Decide the open questions on PR #10 (FactorySim) | blocks the demo-app plan |
@@ -64,7 +64,7 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | I11 | Hidden reference tool set ("tool validity") | 🟡 | started: `hidden/shopsim/tools/` has `count_customers` (PR #14) |
 | I12 | AppForge: generated apps, docs, objectives, solvability check | ⏳ | 3 weeks; dev/test seeds kept apart |
 | I13 | Experiment runner: grid, budgets, laptop scheduling, aggregation | ⏳ | |
-| I14 | Env Manager: per-session networks, fresh containers per trial, leak check | 🟡 | PR #18: contract + `FakeEnvManager` (Soham can build S11/S12 now) + `DockerEnvManager` app environment (isolated sim/ctrl networks, clean start, leak check, per-session broker). Part 2: harness container + broker HTTP API |
+| I14 | Env Manager: per-session networks, fresh containers per trial, leak check | ✅ | PR #18: contract + `FakeEnvManager` + app environment. PR #19: agent environment (internal agent network + LLMs, broker container with the only Docker socket + HTTP API, isolated harness), `run_objective`; 0.8B solves an L1 objective inside the isolated harness |
 | I15 | GPU model serving (CUDA llama.cpp, small/large profiles, 9B checkpoint) | ✅ | PR #8, #12. Small 257 tok/s, 3.1 GB; large 58 tok/s, 5.7 GB. VM crash fixed with `--load-mode none` (PLAN §15.1) |
 | I16 | Live runs + recordings for both tracks | 🟡 | PR #8, #12. Recorder + replay ✅; 0.8B and 9B recordings ✅ (each: 1 pass, 2 budget-exhausted; 9B replies bit-identical across sessions). Ongoing: milestone live checks |
 | I17 | 💡 Laya decision model: dataset, fine-tune, evaluate | ⏳ | PLAN §11.4; weeks 7–9; needs S9 decision logging |
