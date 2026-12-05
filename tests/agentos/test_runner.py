@@ -255,3 +255,13 @@ def test_broken_variants_fail_the_right_tests(variant):
     report = real_suite({**SLOTS, **patch})
     failed = {r.name for r in report.results if not r.passed}
     assert must_fail <= failed, report.summary()
+
+
+def test_table_changes_counts_added_removed_and_modified_rows():
+    from agentos.env import table_changes
+
+    before = {"refunds": {"r1": {"amount": 5}}, "orders": {"o1": {"status": "DELAYED"}, "o2": {"status": "OK"}}}
+    after = {"refunds": {"r1": {"amount": 5}, "r2": {"amount": 7}}, "orders": {"o1": {"status": "REFUNDED"}},
+             "tickets": {"t1": {}}}
+    assert table_changes(before, after) == {"orders": 2, "refunds": 1, "tickets": 1}
+    assert table_changes(before, before) == {}
