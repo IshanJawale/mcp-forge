@@ -80,7 +80,9 @@ class WriteCode(_Strict):
     type: Literal["write_code"]
     tool: str
     slot: SlotName
-    content: str
+    # Empty: the harness asks the model for this slot as plain code in a follow-up call (TEAM I10: small models
+    # write far more parseable code outside a JSON string). Non-empty content is written as given.
+    content: str = ""
 
 
 class WriteTests(_Strict):

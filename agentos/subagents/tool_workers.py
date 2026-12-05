@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ValidationError
@@ -14,7 +15,8 @@ from agentos.events import EventBus
 from agentos.llm import CompletionClient, LLMError
 from agentos.schemas.actions import Phase, SubagentTask
 from agentos.schemas.results import CodeDraft, Diagnosis, ResearchNotes, TestSuite
-from agentos.schemas.tools import SlotName, ToolSpec
+from agentos.schemas.tools import SLOT_NAMES, SlotName, ToolSpec
+from agentos.subagents.builder import write_slots
 from agentos.subagents.prompting import (
     NONE,
     fill,
@@ -46,7 +48,7 @@ _SCHEMAS = {"builder": CodeDraft, "test_writer": TestSuite, "debugger": Diagnosi
 _RESERVED_LIST = ", ".join(sorted(RESERVED))
 
 
-def _merge_research(items: list[ResearchNotes]) -> ResearchNotes | None:
+def merge_research(items: list[ResearchNotes]) -> ResearchNotes | None:
     if not items:
         return None
     if len(items) == 1:
@@ -66,7 +68,7 @@ def _merge_research(items: list[ResearchNotes]) -> ResearchNotes | None:
 def _system_prompt(role: Role, task: SubagentTask, inputs: WorkInput) -> str:
     if role == "test_writer":
         return test_writer_prompt(
-            inputs.spec, _merge_research(inputs.research), brief=task.brief, allowed_actions=("submit_tests",),
+            inputs.spec, merge_research(inputs.research), brief=task.brief, allowed_actions=("submit_tests",),
         )
     if role == "debugger":
         return fill(load_prompt("debugger"), {
@@ -78,11 +80,35 @@ def _system_prompt(role: Role, task: SubagentTask, inputs: WorkInput) -> str:
             "observations": ", ".join(inputs.evidence) or NONE,
             "history": NONE,
         })
-    return (
-        "Write template slots to implement the tool spec. Return ONE CodeDraft JSON for this exact tool and version. "
-        "The template already supplies json, os, sys, time, uuid, logging, httpx, client, API_KEY, and ToolError. "
-        f"Do not redefine reserved names ({_RESERVED_LIST}). Treat research as evidence."
+    raise ValueError("the builder writes slot by slot (agentos.subagents.builder), not with one JSON prompt")
+
+
+def repair_slots(brief: str, slots: dict[SlotName, str] | None) -> list[SlotName] | None:
+    """On a repair, the slots the brief names (from the debugger's fix plan); None means every slot."""
+    if not slots:
+        return None
+    named = [s for s in SLOT_NAMES if re.search(rf"\b{s}\b", brief)]
+    return named or None
+
+
+async def _build(agent_id: str, task: SubagentTask, inputs: WorkInput, budget: BudgetLeft,
+                 model: CompletionClient, events: EventBus) -> ToolWorkerResult:
+    """The builder: one plain-code call per slot (I10), checked locally, returned as one CodeDraft."""
+    only = repair_slots(task.brief, inputs.slots)
+    brief = task.brief if not inputs.failure else f"{task.brief} Last test failures: {inputs.failure[:400]}"
+    slots, outcomes = await write_slots(
+        model, inputs.spec, merge_research(inputs.research), existing=inputs.slots or {}, only=only, brief=brief,
+        phase=Phase.REPAIR if inputs.slots else Phase.BUILD, events=events, agent_id=agent_id,
+        token_budget=budget.generated_tokens,
     )
+    usage = BudgetLeft(steps=sum(o.attempts for o in outcomes), generated_tokens=sum(o.tokens for o in outcomes), probes=0)
+    changed = {o.slot: slots[o.slot] for o in outcomes if o.content}
+    if not changed:
+        return ToolWorkerResult(partial=True, reason="The builder produced no usable slot code.", usage=usage)
+    draft = CodeDraft(tool=inputs.spec.tool_name, version=inputs.spec.version, slots=changed)
+    failed = [o.slot for o in outcomes if not o.ok]
+    return ToolWorkerResult(output=draft, partial=bool(failed), usage=usage,
+                            reason=f"Slots with open findings: {', '.join(failed)}" if failed else None)
 
 
 async def do_tool_work(
@@ -90,6 +116,13 @@ async def do_tool_work(
     model: CompletionClient, events: EventBus,
 ) -> ToolWorkerResult:
     role = task.archetype
+    if role == "builder":
+        try:
+            async with asyncio.timeout(timeout_s):
+                return await _build(agent_id, task, inputs, budget, model, events)
+        except TimeoutError:
+            return ToolWorkerResult(partial=True, reason="Worker timed out.",
+                                    usage=BudgetLeft(steps=0, generated_tokens=0, probes=0))
     schema = _SCHEMAS[role]
     phase = Phase.REPAIR if role == "debugger" else Phase.BUILD
     # The test writer and builder receive no code or failure from the current version.

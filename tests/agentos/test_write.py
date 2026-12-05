@@ -302,8 +302,18 @@ def test_builder_and_test_writer_collect_disjoint_artifacts_in_parallel():
         PROBE, {"type": "submit", "summary": "Complete", "self_check": "Checked refunds"},
     ]
     code = "return {'refunded': 2}"
-    builder = FakeLLM([LLMResult(text=json.dumps({"tool": TOOL, "version": "0.1.0", "slots": {"tool_body": code}}),
-                                 model="builder", completion_tokens=10)])
+
+    def fenced(source: str) -> LLMResult:  # the builder replies with plain code per slot (I10)
+        return LLMResult(text=f"```python\n{source}\n```", model="builder", completion_tokens=10, finish_reason="stop")
+
+    builder = FakeLLM([
+        fenced("def _clean(value):\n    return value"),                                               # helpers
+        fenced("def get_token():\n    return API_KEY\n\ndef renew_token():\n    return API_KEY"),  # auth_logic
+        fenced("def api_get(path, params):\n    return {}\n\ndef get_all(path, params):\n    return []\n\n"
+               "def api_write(method, path, body):\n    return {}"),                                  # request_logic
+        fenced(code),                                                                                 # tool_body
+        LLMResult(text=json.dumps({"imports": []}), model="builder", completion_tokens=3),           # imports_extra
+    ])
     writer = FakeLLM([LLMResult(text=json.dumps({"tool": TOOL, "cases": TESTS}), model="writer", completion_tokens=10)])
     wb = FakeWorkbench(test_reports={TOOL: [pass_report("eligible", "repeatable", "count_all")]},
                         call_results={TOOL: [{"refunded": 2}]})

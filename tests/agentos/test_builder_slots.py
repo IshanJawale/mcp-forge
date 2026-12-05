@@ -1,0 +1,104 @@
+"""The slot-by-slot plain-code builder in the harness (TEAM I10 prompts, AGENT.md §4.2)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from uuid import uuid4
+
+import httpx
+
+from agentos.builder.fake import FakeWorkbench, pass_report
+from agentos.events import EventBus
+from agentos.harness.write import WriteHarness
+from agentos.llm import FakeLLM, LLMClient, LLMResult, ModelsConfig
+from agentos.rag.fake import FakeDocs
+from agentos.schemas.tools import StaticFinding, ToolSpec
+from agentos.subagents.builder import write_slot, write_slots
+from agentos.subagents.tool_workers import repair_slots
+from tests.agentos.test_write import OBJECTIVE, TOOL, PublicProbe, build_actions
+
+SPEC = ToolSpec(tool_name="count_things", server_name="app", description="Count things",
+                input_schema={"type": "object", "properties": {}}, output_schema={"type": "object"},
+                endpoints_used=["GET /things"], examples=[{"description": "all", "args": {}},
+                                                                {"description": "again", "args": {}}])
+AUTH = "def get_token():\n    return API_KEY\n\ndef renew_token():\n    return API_KEY"
+REQ = "def api_get(path, params):\n    return {}\n\ndef get_all(path, params):\n    return []"
+
+
+def fenced(source: str) -> LLMResult:
+    return LLMResult(text=f"Sure:\n```python\n{source}\n```", model="fake", completion_tokens=5, finish_reason="stop")
+
+
+async def no_findings(slot, content):
+    return []
+
+
+def test_a_slot_with_findings_is_retried_once_with_them():
+    model = FakeLLM([fenced("def api_get(path, params):\n    return {}"), fenced(REQ)])
+    outcome = asyncio.run(write_slot(model, SPEC, None, "request_logic", {"auth_logic": AUTH}, check=no_findings))
+    assert outcome.ok and outcome.attempts == 2 and outcome.content == REQ
+    retry_system = model.calls[1][0][0]["content"]
+    assert "get_all" in retry_system  # the contract finding is in LAST CHECK
+
+
+def test_write_slots_follows_build_order_and_uses_the_imports_menu():
+    replies = [fenced("def _n(x):\n    return x"), fenced(AUTH), fenced(REQ),
+               fenced("return {'count': len(get_all('/things', {}))}"),
+               LLMResult(text=json.dumps({"imports": ["import re"]}), model="fake", completion_tokens=2)]
+    model = FakeLLM(replies)
+    slots, outcomes = asyncio.run(write_slots(model, SPEC, None))
+    assert [o.slot for o in outcomes] == ["helpers", "auth_logic", "request_logic", "tool_body", "imports_extra"]
+    assert all(o.ok for o in outcomes)
+    assert slots["imports_extra"] == "import re"
+    assert model.calls[4][1] is not None and model.calls[0][1] is None  # menu has a grammar; code has none
+
+
+def test_repair_rewrites_only_the_slots_the_brief_names():
+    assert repair_slots("Fix request_logic: page through results", {"request_logic": "x"}) == ["request_logic"]
+    assert repair_slots("Fix it", {"request_logic": "x"}) is None
+    assert repair_slots("Fix request_logic", None) is None
+
+
+def test_tuned_client_overrides_budget_and_penalty_only():
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        return httpx.Response(200, json={"model": "m", "choices": [{"message": {"content": "x"}}]})
+
+    config = ModelsConfig.model_validate({"models": {"m": {
+        "model": "m", "base_url": "http://127.0.0.1:8080/v1", "checkpoint": "m.gguf", "quantization": "Q8_0"}}})
+    client = LLMClient(config, "m", events=EventBus(uuid4(), lambda e: None), transport=httpx.MockTransport(handler))
+    asyncio.run(client.tuned(max_tokens=96, repeat_penalty=1.1).complete([{"role": "user", "content": "hi"}]))
+    asyncio.run(client.complete([{"role": "user", "content": "hi"}]))
+    assert seen[0]["max_tokens"] == 96 and seen[0]["repeat_penalty"] == 1.1
+    assert seen[1]["max_tokens"] == 1024 and "repeat_penalty" not in seen[1]
+
+
+def test_lead_write_code_without_content_is_drafted_as_plain_code():
+    actions = build_actions()
+    index = next(i for i, a in enumerate(actions) if a["type"] == "write_code")
+    actions[index] = {"type": "write_code", "tool": TOOL, "slot": "tool_body"}  # no content
+    script = [LLMResult(text=json.dumps(a), model="lead", completion_tokens=1) for a in actions]
+    script.insert(index + 1, fenced("return {'refunded': 1}"))  # the follow-up plain-code call
+    script += [LLMResult(text=json.dumps(a), model="lead", completion_tokens=1) for a in (
+        {"type": "register_tool", "tool": TOOL}, {"type": "call_tool", "tool": TOOL, "args": {}},
+        {"type": "api_probe", "path": "/refunds", "params": {}},
+        {"type": "submit", "summary": "Done", "self_check": "Checked"})]
+    events = []
+    bus = EventBus(uuid4(), events.append)
+    wb = FakeWorkbench(test_reports={TOOL: [pass_report("eligible", "repeatable", "count_all")]},
+                       call_results={TOOL: [{"refunded": 1}]})
+    outcome = asyncio.run(WriteHarness(FakeLLM(script), FakeDocs(), PublicProbe(), wb, bus).run(OBJECTIVE))
+    written = [e for e in events if e.type == "tool.code_written"]
+    assert written and written[0].payload["content"] == "return {'refunded': 1}"
+    assert outcome.status == "submitted"
+
+
+def test_a_static_finding_on_the_other_slot_is_not_this_slots_problem():
+    async def other(slot, content):
+        return [StaticFinding(rule="syntax", message="bad", slot="helpers", line=1)]
+
+    outcome = asyncio.run(write_slot(FakeLLM([fenced(AUTH)]), SPEC, None, "auth_logic", {}, check=other))
+    assert outcome.ok and outcome.attempts == 1

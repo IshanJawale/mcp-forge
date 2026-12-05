@@ -40,8 +40,9 @@ from agentos.schemas.actions import (
 from agentos.schemas.results import CodeDraft, Diagnosis, ResearchNotes, RunOutcome, TestSuite
 from agentos.schemas.tools import RegisteredTool, SlotName, TestCase, TestReport, ToolState
 from agentos.subagents import SubagentManager
+from agentos.subagents.builder import local_check, write_slot
 from agentos.subagents.researcher import ResearchError, ResearchResult
-from agentos.subagents.tool_workers import WorkInput
+from agentos.subagents.tool_workers import WorkInput, merge_research
 
 
 class ActionObjective(BaseModel):
@@ -224,6 +225,11 @@ class WriteHarness:
                         if tool_run.research_before_repair:
                             session.reject("Retrieve documentation about the staging failure before patching.")
                             continue
+                        if not action.content.strip():
+                            drafted = await self._draft_slot(action, session, tool_run)
+                            if drafted is None:
+                                continue
+                            action = drafted
                         await self._write_slot(action, session, tool_run)
                     case WriteTests():
                         self._check_tool(action.tool, tool_run)
@@ -336,6 +342,25 @@ class WriteHarness:
         })
         tool_run.artifact_events.append(event.event_id)
         session.recent.append(f"Saved {state.test_cases} tests for {state.tool}")
+
+    async def _draft_slot(self, action: WriteCode, session: LeadSession, tool_run: _ToolRun) -> WriteCode | None:
+        """The lead named a slot without code: ask its model for the slot in plain code (I10 builder prompts)."""
+        state = self._workbench.state(action.tool)
+        spec = state.spec.model_copy(update={"version": state.version})
+        brief = " ".join(list(session.notes)[-4:])[:600]
+        if session.phase == Phase.REPAIR and state.last_report:
+            brief = f"Repair after failing tests: {str(state.last_report)[:400]} {brief}"
+        outcome = await write_slot(session.model, spec, merge_research(tool_run.worker_research), action.slot,
+                                   tool_run.slots, check=local_check(spec, tool_run.slots), brief=brief,
+                                   phase=session.phase)
+        session.tokens += outcome.tokens
+        if outcome.content is None:
+            session.reject(f"No usable code came back for {action.slot}; try write_code again.")
+            return None
+        if not outcome.content.strip():
+            session.recent.append(f"{action.slot}: nothing to add.")
+            return None
+        return action.model_copy(update={"content": outcome.content})
 
     async def _write_slot(self, action: WriteCode, session: LeadSession, tool_run: _ToolRun) -> None:
         if tool_run.slots.get(action.slot) == action.content:
