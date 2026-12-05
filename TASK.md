@@ -16,7 +16,7 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 |---|---|---|
 | Ishan | I7 → I9 (the real Workbench), then I14 Env Manager | M2 (week 6) needs a tool built, tested and repaired in the sandbox |
 | Soham | S3–S6: single-lead write workflow through staging, repair and self-check | Scripted end-to-end coverage with FakeWorkbench. Live execution needs the real Workbench. |
-| Soham | `check_slot` + `Registry` interfaces (S13, S14) | contract due by week 3 |
+| Soham | Connect the SQLite registry to the real Workbench (S14) | The checker is wired into the Broker. The registry API is available for tested revisions. |
 | Both | Decide the open questions on PR #10 (FactorySim) | blocks the demo-app plan |
 
 ---
@@ -84,9 +84,9 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | S9 | Controller: rules + Decision LLM behind a `Decider` interface, decision logging | ⏳ | log the full `ControllerState` (≤ 512 tokens) for I17 (PR #9) |
 | S10 | Naive ReAct baseline | ⏳ | |
 | S11 | Control API (FastAPI + SSE, record/replay) | ⏳ | against `FakeEnvManager` |
-| S12 | Frontend (Next.js) | ⏳ | 3 weeks; runs on replayed logs |
-| S13 | Static checks (`check_slot`) | ⏳ | interface due week 3 |
-| S14 | Registry (SQLite) | ⏳ | interface due week 3 |
+| S12 | Frontend (Next.js) | 🟡 | FactorySim M4 fixture replay follows the proposal in `alternative.md`. The Control API and simulator projector feed are pending. |
+| S13 | Static checks (`check_slot`) | ✅ | Source-only AST checks, Ruff and Bandit. The Sandbox Broker checks every bundle before starting Docker. |
+| S14 | Registry (SQLite) | 🟡 | Tested revisions, provenance, registration and slot diffs persist in SQLite. Real Workbench and Tool Studio integration are pending. |
 
 ## Shared (weeks 10–12)
 

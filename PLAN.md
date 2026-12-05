@@ -529,7 +529,7 @@ Small models write code best **one slot at a time** (`write_code {slot, content}
 - The tool function's signature comes from `input_schema` (required parameters first; JSON types → Python hints; scalar defaults). Parameter names must be plain identifiers and must not clash with template names (`client`, `mcp`, ...).
 - The decorated tool calls `_run(...)`, which holds `tool_body`, and turns failures into the **error envelope** `{"error": {"code", "message", ...}}`: `ToolError(code, message)` raised by slot code → that code; `httpx.HTTPStatusError` → the API's own error code (or `http_<status>`) plus `status`; other `httpx` errors → `network_error`; any other exception → `internal_error`; a non-dict result → `bad_result`. The server never crashes on bad slot code.
 - MCP SDK 2.3.0 specifics: `MCPServer(name, version=...)`; host and port go to `run(transport="streamable-http", host="0.0.0.0", port=$MCP_PORT, stateless_http=True, json_response=True)`. Tool results arrive as JSON text in `content[0]` (no structured output); the test runner parses that.
-- **Re-check after each slot** (parse only, never executed on the host): each slot parses alone (`tool_body` as a function body), the rendered file parses, `imports_extra` holds only imports, `tool_body` returns or raises, slots don't redefine template names. Findings name the slot and the line inside it. Markdown fences and stray indentation are normalised. The S13 static checks (`check_slot`) plug in as a hook.
+- **Re-check after each slot** (parse only, never executed on the host): each slot parses alone (`tool_body` as a function body), the rendered file parses, `imports_extra` holds only imports, `tool_body` returns or raises, slots don't redefine template names. Findings name the slot and the line inside it. Markdown fences and stray indentation are normalised. The Sandbox Broker supplies the S13 `check_slot` hook by default.
 - Known-good tools (ToolSpec + slots) live in `hidden/shopsim/tools/` (the start of the I11 reference set); a `docker` test loads one in the hardened sandbox under the real SDK.
 
 ### 13.4 Tests as data
@@ -549,11 +549,20 @@ The harness runs each case: reset staging → call the tool over MCP in the sand
 ### 13.5 Static checks
 `ruff` (syntax/lint); an AST import allowlist (`httpx`, `json`, `time`, `datetime`, `re`, `math`, `typing`, `pydantic`, `mcp`); banned calls (`eval`, `exec`, `subprocess`, `os.system`, `socket`, `open` for writing, `__import__`); `bandit` medium+.
 
+The broker runs `check_slot(tool, slot, code)` before creating containers. Ruff and Bandit
+read source from standard input with tool-written suppressions disabled. Findings include
+slot-relative lines. An unavailable analyzer blocks the bundle.
+
 ### 13.6 Repair loop
 The Debugger receives: spec, current code, failing test results (normalised), relevant HTTP observations, and the attempt history. It outputs a `Diagnosis {symptom, suspected_cause, doc_query, fix_plan}`. The harness may run `doc_query` automatically and attach the results. The Builder then patches the named slots. Tests are frozen during repair: neither the spec nor the tests can be loosened to pass. Max 5 repairs, after which the controller decides between `respec` / `re_research` / `give_up`.
 
 ### 13.7 Versions and provenance
 Each patch bumps the patch version (0.1.0 → 0.1.1). Each v2-driven fix bumps the minor version. Provenance records the spec, slot contents per version, test results, the model and config used, and the event IDs. All versions are kept, so the dashboard can show diffs between them.
+
+The SQLite `Registry` saves tested revisions with their spec, slots, suite, report, model,
+configuration and event IDs. It preserves each saved revision, marks passing revisions
+as registered, and returns per-slot diffs. The Workbench owns the mutable draft before
+the first test report and provides the session-specific database path.
 
 ---
 

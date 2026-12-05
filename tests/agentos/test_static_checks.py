@@ -1,0 +1,48 @@
+"""S13 checker contract and default Sandbox Broker path."""
+
+import asyncio
+
+import pytest
+
+from agentos.builder.static_checks import check_slot
+from agentos.sandbox import BrokerError, SandboxBroker, ToolBundle
+from hidden.shopsim.tools import KNOWN_GOOD
+
+
+def test_checker_reports_slot_relative_lines_and_ignores_source_suppressions():
+    source = """import pathlib
+if len([]) == None:  # noqa: E711
+    return {}
+return {"answer": eval("42")}  # nosec
+"""
+    findings = check_slot("count_customers", "tool_body", source)
+    by_rule = {finding.rule: finding for finding in findings}
+    assert by_rule["import_not_allowed"].line == 1
+    assert by_rule["ruff:E711"].line == 2
+    assert by_rule["banned_call"].line == 4
+    assert by_rule["bandit:B307"].line == 4
+    assert {finding.slot for finding in findings} == {"tool_body"}
+
+
+@pytest.mark.parametrize("call", ["open('out.txt', 'w')", "open('out.txt', mode=mode)",
+                                  "open('out.txt', *args)", "open('out.txt', opener=opener)",
+                                  "reader = open", "os.system('echo example')"])
+def test_checker_rejects_banned_operations(call):
+    assert any(finding.rule == "banned_call" for finding in check_slot("count_customers", "helpers", call))
+
+
+def test_checker_allows_reference_tool():
+    spec, slots = KNOWN_GOOD["count_customers"]
+    assert all(not check_slot(spec.tool_name, slot, code.strip("\n")) for slot, code in slots.items())
+
+
+def test_broker_default_checker_blocks_before_docker():
+    async def docker(args, timeout=60):
+        pytest.fail("Docker was called before the checker rejected the tool")
+
+    spec, _ = KNOWN_GOOD["count_customers"]
+    bundle = ToolBundle(spec=spec, slots={"tool_body": "return {'answer': eval('42')}"})
+    with pytest.raises(BrokerError) as error:
+        asyncio.run(SandboxBroker(docker=docker).start_tool("unit0001", bundle))
+    assert error.value.code == "static_check_failed"
+    assert any(finding.rule == "banned_call" for finding in error.value.findings)
