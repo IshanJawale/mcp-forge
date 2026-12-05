@@ -29,7 +29,7 @@ jobs:
       - run: uv sync --locked
       - name: ruff
         run: uv run ruff check . --output-format=github
-      - name: bandit (medium+ severity; reviewed exceptions are marked inline with "# nosec <id>: reason")
+      - name: bandit (medium+ severity; reviewed exceptions are marked inline as nosec with a reason)
         run: uv run bandit -r agentos simapp experiments appforge -ll -q
 
   test:
