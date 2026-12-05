@@ -759,6 +759,27 @@ Button states follow the flow: **Launch Agent** is enabled only when the app is 
 
 Session lifecycle: `CREATED → APP_READY → AGENT_READY → RUNNING → SUBMITTED → VERIFIED → TORN_DOWN`, with an `ERROR` state carrying the failing step and its logs. The **Env Manager** (`agentos/env/manager.py`) is the only component that talks to Docker, for apps, harnesses and tool sandboxes. Every trial gets a fresh environment (§14.1). The experiment runner (§18) uses the same Env Manager in headless mode, so the demo and the experiments run identical environments.
 
+**As built, part 1** (TEAM I14):
+- **Contract:** `agentos/env/manager.py`. `EnvManager` offers `launch_app`, `launch_agent`, `status`, `logs`, `set_version`, `mark`, `teardown` and `list`, with the models `AppRequest`, `AgentRequest`, `EnvStatus`, `ContainerStatus` and `EnvError(code, message)`.
+  - The Env Manager drives CREATED → APP_READY → AGENT_READY, plus TORN_DOWN and ERROR.
+  - The Control API drives AGENT_READY → RUNNING → SUBMITTED → VERIFIED through `mark` (the allowed moves are in `MARKABLE`).
+- **`FakeEnvManager`** (`fake_manager.py`) runs in memory, with deterministic `fake0001` ids, canned logs and `fail_on` for ERROR paths. Soham's Control API (S11) and dashboard (S12) build on it.
+- **`DockerEnvManager`** (`docker_manager.py`), for each environment `<id>`:
+  - networks `agentos_sim_<id>` (`--internal`) and `agentos_ctrl_<id>`;
+  - `agentos-<id>-simapp-{live,staging}`, each started on ctrl first with the `simapp-<role>-admin` alias (the admin server binds to it), then connected to sim as `simapp-<role>`;
+  - a fresh admin token per environment, kept in memory;
+  - ports published only on 127.0.0.1;
+  - the environment is ready only when both apps are healthy **and** pass `clean_start()`;
+  - every launch failure removes everything it created;
+  - `teardown()` returns the leftovers, which must be empty;
+  - extras for the control plane: `simenv(id, role)` (verifier) and `broker(id, role)` (the Sandbox Broker on this session's sim network).
+- **Verified with Docker** (§14.4):
+  - clean start with 520 customers, and teardown leaves nothing;
+  - from the sim network, both public APIs are reachable; the admin API (by alias or by port 9000) and the internet are not;
+  - two sessions can't reach each other;
+  - the known-good tool returns 13 through the session's own broker.
+- **Part 2 (to do):** the harness image without `hidden/`, `launch_agent`, the `agent_<sid>` network with the LLM servers, and the broker's HTTP API for the harness. `agent_<sid>` must also be `--internal`: Docker Desktop's `host.docker.internal` can reach host-localhost ports, and the admin ports are published there for the control plane.
+
 ### 17.3 Frontend architecture
 
 **Stack:** Next.js (App Router) + TypeScript, Tailwind + shadcn/ui, Zustand (client state), TanStack Query (REST), native `EventSource` (SSE), Monaco diff editor (code versions), Recharts (results), React Flow (agent tree). It runs locally (`npm run dev`, or as a container for the demo).
