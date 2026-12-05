@@ -14,6 +14,7 @@ import os
 import pytest
 
 from agentos.builder.sandboxed import SandboxWorkbench
+from agentos.builder.static_checks import check_slot
 from agentos.builder.template import check
 from agentos.env import DockerEnvManager
 from agentos.env.manager import AppRequest
@@ -32,7 +33,7 @@ def test_every_objective_has_a_reference_tool():
 def test_reference_tool_is_well_formed(objective):
     ref = REFERENCE[objective]
     assert ref.objective == objective
-    _, findings = check(ref.spec, ref.slots)
+    _, findings = check(ref.spec, ref.slots, check_slot)
     assert findings == []
     cases = [TestCase.model_validate(c) for c in ref.cases]
     assert len(cases) >= 3 and len({c.name for c in cases}) == len(cases)

@@ -29,13 +29,21 @@ from simapp.config import SimAppConfig
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def load_objective(objective_id: str) -> AnswerObjective | ActionObjective:
+def _load_objective(objective_id: str) -> AnswerObjective | ActionObjective:
     catalogue = yaml.safe_load((ROOT / "simapp/objectives/shopsim.yaml").read_text(encoding="utf-8"))
     for entry in catalogue["objectives"]:
         if entry["id"] == objective_id:
             objective_model = AnswerObjective if entry["kind"] == "answer" else ActionObjective
             return objective_model.model_validate(entry)
     raise ValueError(f"Unknown ShopSim objective: {objective_id}")
+
+
+def load_objective(objective_id: str) -> AnswerObjective:
+    """Load an answer objective for the read-only recorder and replay harness."""
+    objective = _load_objective(objective_id)
+    if isinstance(objective, ActionObjective):
+        raise ValueError("This command supports read-only answer objectives")
+    return objective
 
 
 def _app_origin(value: str) -> str:
@@ -49,7 +57,7 @@ def _app_origin(value: str) -> str:
 
 
 async def _run(args: argparse.Namespace) -> int:
-    objective = load_objective(args.objective)
+    objective = _load_objective(args.objective)
     config = ModelsConfig.load(args.models)
     if args.model not in config.models:
         raise ValueError(f"Model key is absent from {args.models}: {args.model}")

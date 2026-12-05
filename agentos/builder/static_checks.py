@@ -11,7 +11,7 @@ from typing import Any
 
 from agentos.schemas.tools import SlotName, StaticFinding
 
-_ALLOWED_IMPORTS = frozenset({"httpx", "json", "time", "datetime", "re", "math", "typing", "pydantic", "mcp"})
+_ALLOWED_IMPORTS = frozenset({"collections", "httpx", "json", "time", "datetime", "re", "math", "typing", "pydantic", "mcp"})
 _BANNED_NAMES = frozenset({"eval", "exec", "compile", "__import__", "__builtins__", "subprocess", "socket"})
 _BANNED_ATTRIBUTES = frozenset({"__import__", "__builtins__", "write_bytes", "write_text"})
 _OS_CALLS = frozenset({"system", "popen", "fork", "forkpty", "open"})

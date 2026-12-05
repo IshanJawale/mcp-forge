@@ -562,7 +562,7 @@ The harness runs each case: reset staging → call the tool over MCP in the sand
 - **Verified by `-m docker` tests against staging:** the known-good `count_customers` passes 7/7. Its broken variants in `hidden/shopsim/tools`: `no_pagination` (got 50), `ignores_state_filter` (got 34) and `returns_a_list` (`bad_result`) each fail the right test.
 
 ### 13.5 Static checks
-`ruff` (syntax/lint); an AST import allowlist (`httpx`, `json`, `time`, `datetime`, `re`, `math`, `typing`, `pydantic`, `mcp`); banned calls (`eval`, `exec`, `subprocess`, `os.system`, `socket`, `open` for writing, `__import__`); `bandit` medium+.
+Ruff checks syntax and lint. The AST check allows imports of `collections`, `httpx`, `json`, `time`, `datetime`, `re`, `math`, `typing`, `pydantic`, and `mcp`. It blocks operations such as `eval`, `exec`, `subprocess`, `os.system`, `socket`, writable `open`, and `__import__`. Bandit reports medium-severity or higher findings.
 
 The broker runs `check_slot(tool, slot, code)` before creating containers. Ruff and Bandit
 read source from standard input with tool-written suppressions disabled. Findings include
