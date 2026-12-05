@@ -172,6 +172,35 @@ def test_dangling_and_invented_sources_are_rejected():
     assert asyncio.run(scenario()).partial
 
 
+def test_tool_workers_render_i10_prompts_without_leaking_code():
+    from agentos.schemas.results import ResearchNotes
+    from agentos.schemas.tools import ToolExample, ToolSpec
+    from agentos.subagents.tool_workers import WorkInput, _system_prompt
+
+    spec = ToolSpec(
+        tool_name="find_orders", server_name="shopsim", description="List orders.",
+        input_schema={"type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]},
+        output_schema={"type": "object"}, endpoints_used=["GET /orders"],
+        examples=[ToolExample(description="a", args={"city": "Pune"}), ToolExample(description="b", args={"city": "Delhi"})],
+    )
+    base = dict(endpoints=[], auth="", pagination="", limits="", conventions="", gotchas=[], contradictions=[], sources=[])
+    inputs = WorkInput(
+        spec=spec,
+        research=[ResearchNotes(**{**base, "auth": "Bearer token"}), ResearchNotes(**{**base, "pagination": "cursor"})],
+        slots={"tool_body": "SECRET_IMPL_MARKER = 1"},
+        failure="FAIL count_all: expected 2, got 1",
+        evidence=["event:4"],
+    )
+    tw_prompt = _system_prompt("test_writer", SubagentTask(archetype="test_writer", scope="tool:find_orders", brief="Write tests"), inputs)
+    dbg_prompt = _system_prompt("debugger", SubagentTask(archetype="debugger", scope="tool:find_orders", brief="Diagnose"), inputs)
+    assert "TEST WRITER of FORGE" in tw_prompt
+    assert "Bearer token" in tw_prompt and "cursor" in tw_prompt
+    assert "SECRET_IMPL_MARKER" not in tw_prompt
+    assert "DEBUGGER of FORGE" in dbg_prompt
+    assert "SECRET_IMPL_MARKER" in dbg_prompt
+    assert "expected 2, got 1" in dbg_prompt
+
+
 @pytest.mark.llm
 @pytest.mark.skipif(os.getenv("AGENTOS_RUN_LLM") != "1", reason="requires a running local llama-server")
 def test_local_model_compiles_research_schemas():

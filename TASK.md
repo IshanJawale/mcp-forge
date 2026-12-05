@@ -14,9 +14,9 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 
 | Who | Next up | Why it's first |
 |---|---|---|
-| Ishan | I10 prompts (`builder`, `test_writer`, `debugger`), tuned on live 0.8B runs; then I12 AppForge | environment, reference tools and experiment runner are done; the Tool Factory now needs its prompts |
-| Soham | Run live acceptance and tune the prompts (S3–S9) | All four worker roles and controller paths are wired. Live acceptance results are tracked separately. |
-| Soham | Live demo and experiment validation (S11–S12, S14) | Operator API and dashboard replay are connected. FactorySim feed and v2 tool carry-over still need integration. |
+| Ishan | I12 AppForge | Tool Factory prompts are done (I10); the prompt eval shows the repair loop is the next lever for the builder, which needs Soham's harness |
+| Soham | Run live acceptance and tune the prompts (S3–S9) | All four worker roles and controller paths are wired (and I10 prompts are merged). Live multi-model acceptance runs on GPU laptop remain. |
+| Soham | Live demo and experiment validation (S11–S12, S14) | Operator API, SQLite registry, ShopSim replay, and FactorySim live Control Centre (`factorysim/` + 2.5D UI + SSE) are connected; v2 carry-over and Docker SandboxBroker wiring for FactorySim remain. |
 | Both | Decide the open questions on PR #10 (FactorySim) | blocks the demo-app plan |
 
 ---
@@ -60,7 +60,7 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | I6 | Sandbox Broker + MCP client (streamable HTTP) | ✅ | PR #15. Renders + re-checks bundles itself, fixed hardened profile, session labels + leak check, dev relay; known-good tool returns 13 from staging through MCP; isolation tested. Broker HTTP API + per-session networks come with I14 |
 | I7 | Tests-as-data runner + built-in tests + failure normalisation | ✅ | PR #16. Known-good tool 7/7 on staging; 3 broken variants fail the right tests; staging resets + change counts through the broker |
 | I9 | Repair mechanics: frozen tests/spec, slot patching, version bumps | ✅ | PR #17. Repair limit (5/spec), attempt history, per-version provenance; real `SandboxWorkbench` (Docker: broken tool → repair → register → live answer 13). Soham: `Workbench.history()` + `repair_limit` are new in the contract |
-| I10 | Prompts: `builder`, `test_writer`, `debugger` | ⏳ | tuned with live runs on the laptop |
+| I10 | Prompts: `builder`, `test_writer`, `debugger` | ✅ | PR #25. Slot-by-slot plain-code builder with a slot contract, test_writer + debugger prompts, `experiments/prompt_eval.py` on hidden references; 10-model quantization study (PLAN §18.4c). 9B best (14/25 tests), but no tool fully passes yet: the next lever is the repair loop. Soham: `LLMClient` now sends the OpenAI `response_format` shape and has `repeat_penalty` |
 | I11 | Hidden reference tool set ("tool validity") | ✅ | PR #21. 8 reference tools, one per objective; every one passes its suite on staging and the hidden verifier on live through the SandboxWorkbench. Timeouts raised to 60 s / 120→300 s (`config/harness.yaml`) for the write rate limit |
 | I12 | AppForge: generated apps, docs, objectives, solvability check | ⏳ | 3 weeks; dev/test seeds kept apart |
 | I13 | Experiment runner: grid, budgets, laptop scheduling, aggregation | ✅ | PR #20. One size per batch (guarded), resumable atomic per-trial JSON, `--aggregate-only`, bootstrap CI + McNemar; real N-S trial PASS. Harness flags take effect with S3–S9 |
@@ -84,7 +84,7 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | S9 | Controller: rules + Decision LLM behind a `Decider` interface, decision logging | 🟡 | Bounded decision traces, legal phase transitions, repair vs. doc research, and stop checkpoints are wired. Research and build D1, D2–D4, opt-in D5 and grid profile wiring are implemented. Multi-model live evaluation is pending. |
 | S10 | Naive ReAct baseline | ✅ | Plain-text action parsing, public docs, shared budgets and isolated staging/live execution. Model-written modules use the shared broker envelope. |
 | S11 | Control API (FastAPI + SSE, record/replay) | ✅ | Launch, logs, execution, resumable events, replay, gated verdicts, registry history and experiment summaries. AppForge generation awaits I12. |
-| S12 | Frontend (Next.js) | 🟡 | ShopSim launcher, SSE trace, verdict, Tool Studio and results are connected. FactorySim remains a fixture replay until its simulator feed is available. |
+| S12 | Frontend (Next.js) | ✅ | ShopSim launcher, SSE trace, verdict, Tool Studio, results, and live `FORGE \| Factory Control Centre` (`factorysim/` 2.5D digital twin, SSE streams, RAG/MCP tool generation) are connected. Static fixture replay preserved at `/replay`. |
 | S13 | Static checks (`check_slot`) | ✅ | Source-only AST checks, Ruff and Bandit. The Sandbox Broker checks every bundle before starting Docker. |
 | S14 | Registry (SQLite) | ✅ | The isolated write CLI saves tested revisions. The Env Manager exports the database and Tool Studio can inspect and diff its versions. |
 
@@ -105,5 +105,5 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 |---|---|---|
 | PR #10: rename to FORGE (decided) + FactorySim demo app (6 open questions in `alternative.md` §11) | ⏳ needs both | Ishan + Soham |
 | `poster/` (FORGE poster sources + renders) not committed | ⏳ commit sources, ignore `poster/out/` | Ishan |
-| Delete the merged `soham/read-only-harness` branch | ⏳ | Soham |
+| Delete the merged `soham/read-only-harness` branch | ✅ | Soham |
 | PR #9 asks for S9: `Decider` interface + full `ControllerState` logging | 🟡 Interface and lead traces are wired into write runs, including configured grid trials. Multi-model validation is pending. | Soham |

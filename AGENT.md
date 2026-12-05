@@ -146,6 +146,7 @@ All subagents: depth 1 (they can't start subagents), their own context, a scoped
 | **Actions** | `read_doc`, `note`, `write_code`, `submit` |
 | **Input** | the spec, `ResearchNotes`, the template with slot descriptions, the import allowlist |
 | **Result** | `CodeDraft {tool, version, slots: dict[SlotName, str]}` |
+| **Slot contract** | `auth_logic`: `get_token()`, `renew_token()` · `request_logic`: `api_get(path, params)`, `get_all(path, params)` (+ `api_write(method, path, body)` for write tools) · `tool_body` calls them. Each step's user turn names the slot and its contract (`prompts/builder_slots.md`); the system prompt lists the functions earlier slots defined |
 | **Rules** | write one slot per action; handle what the notes report (pagination, auth refresh, 429 + `Retry-After`, idempotency keys, units/date formats); use only allowlisted imports; return errors in the template's error envelope; never hard-code IDs or data from probes |
 
 ### 4.3 Test Writer

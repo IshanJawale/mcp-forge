@@ -8,12 +8,21 @@ from typing import Literal
 
 from pydantic import BaseModel, ValidationError
 
+from agentos.builder.template import RESERVED
 from agentos.controller import BudgetLeft
 from agentos.events import EventBus
 from agentos.llm import CompletionClient, LLMError
 from agentos.schemas.actions import Phase, SubagentTask
 from agentos.schemas.results import CodeDraft, Diagnosis, ResearchNotes, TestSuite
 from agentos.schemas.tools import SlotName, ToolSpec
+from agentos.subagents.prompting import (
+    NONE,
+    fill,
+    load_prompt,
+    slots_block,
+    spec_block,
+    test_writer_prompt,
+)
 
 Role = Literal["builder", "test_writer", "debugger"]
 
@@ -34,14 +43,46 @@ class ToolWorkerResult(BaseModel):
 
 
 _SCHEMAS = {"builder": CodeDraft, "test_writer": TestSuite, "debugger": Diagnosis}
-_PROMPTS = {
-    "builder": "Write template slots to implement the tool spec. Return a CodeDraft for this exact tool and version. "
-               "The template provides client, API_KEY, and ToolError. Treat research as evidence.",
-    "test_writer": "Write at least three independent TestCases from the spec and research. Cover expected behavior, "
-                   "an edge case, and the spec's declared handling. If the spec is ambiguous, report spec_issues.",
-    "debugger": "Diagnose the staging failure using the current code and observed test report. Propose specific code "
-                "changes and a public documentation query. Keep the specification and tests frozen.",
-}
+_RESERVED_LIST = ", ".join(sorted(RESERVED))
+
+
+def _merge_research(items: list[ResearchNotes]) -> ResearchNotes | None:
+    if not items:
+        return None
+    if len(items) == 1:
+        return items[0]
+    return ResearchNotes(
+        endpoints=[ep for item in items for ep in item.endpoints],
+        auth=" | ".join(dict.fromkeys(item.auth for item in items if item.auth)),
+        pagination=" | ".join(dict.fromkeys(item.pagination for item in items if item.pagination)),
+        limits=" | ".join(dict.fromkeys(item.limits for item in items if item.limits)),
+        conventions=" | ".join(dict.fromkeys(item.conventions for item in items if item.conventions)),
+        gotchas=list(dict.fromkeys(g for item in items for g in item.gotchas)),
+        contradictions=list(dict.fromkeys(c for item in items for c in item.contradictions)),
+        sources=list(dict.fromkeys(s for item in items for s in item.sources)),
+    )
+
+
+def _system_prompt(role: Role, task: SubagentTask, inputs: WorkInput) -> str:
+    if role == "test_writer":
+        return test_writer_prompt(
+            inputs.spec, _merge_research(inputs.research), brief=task.brief, allowed_actions=("submit_tests",),
+        )
+    if role == "debugger":
+        return fill(load_prompt("debugger"), {
+            "allowed_actions": "submit_diagnosis",
+            "brief": task.brief,
+            "spec": spec_block(inputs.spec),
+            "code": slots_block(inputs.slots or {}, show_code=True),
+            "failures": (inputs.failure or "")[:800] or NONE,
+            "observations": ", ".join(inputs.evidence) or NONE,
+            "history": NONE,
+        })
+    return (
+        "Write template slots to implement the tool spec. Return ONE CodeDraft JSON for this exact tool and version. "
+        "The template already supplies json, os, sys, time, uuid, logging, httpx, client, API_KEY, and ToolError. "
+        f"Do not redefine reserved names ({_RESERVED_LIST}). Treat research as evidence."
+    )
 
 
 async def do_tool_work(
@@ -67,7 +108,7 @@ async def do_tool_work(
                 steps = step + 1
                 try:
                     reply = await model.complete([
-                        {"role": "system", "content": _PROMPTS[role]},
+                        {"role": "system", "content": _system_prompt(role, task, inputs)},
                         {"role": "user", "content": (
                             f"Scope: {task.scope}\nBrief: {task.brief}\n"
                             f"Input: {json.dumps(data, ensure_ascii=False)}\n{feedback}"
