@@ -24,6 +24,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, Protocol
 
 from agentos.builder.template import Checker, check
+from agentos.limits import sandbox_limits
 from agentos.mcp_client import ToolListing, call_tool, check_listing, list_tools
 from agentos.sandbox.broker import BrokerError, ToolBundle
 from agentos.schemas.tools import (
@@ -39,7 +40,7 @@ from agentos.schemas.tools import (
     ToolSpec,
 )
 
-SUITE_TIMEOUT_S = 120.0  # PLAN §14.2
+SUITE_TIMEOUT_S = sandbox_limits().suite_timeout_s  # config/harness.yaml (PLAN §14.2)
 CRASH_CODES = {"internal_error", "bad_result", "timeout", "unreachable"}
 _MISSING = object()
 _STEP = re.compile(r"([^.\[\]]+)|\[(\*|\d+)\]")

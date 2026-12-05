@@ -21,9 +21,10 @@ from typing import Any, Literal
 from mcp import Client
 from pydantic import BaseModel
 
+from agentos.limits import sandbox_limits
 from agentos.schemas.tools import ToolCallResult, ToolError, ToolSpec
 
-CALL_TIMEOUT_S = 20.0  # PLAN §14.2
+CALL_TIMEOUT_S = sandbox_limits().call_timeout_s  # config/harness.yaml (PLAN §14.2)
 
 
 class ToolListing(BaseModel):

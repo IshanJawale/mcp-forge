@@ -547,7 +547,7 @@ The harness runs each case: reset staging → call the tool over MCP in the sand
   7. `builtin_idempotency`: only for tools that call a non-GET endpoint other than `/auth/*`;
   8. the tool is stopped, always.
 - **Idempotency** compares the per-table counts of changed staging rows after one call and after two, each from a fresh reset. The harness gets counts, never rows (`agentos/env/staging.py`, through the broker).
-- **Suite timeout:** 120 s. Unfinished cases fail with "suite timed out".
+- **Suite timeout:** 300 s (`config/harness.yaml`). Unfinished cases fail with "suite timed out".
 - **Normalised failures**, one line each, e.g. `FAIL all_customers_paginated: expected count == 520, got 50`.
 - **Verified by `-m docker` tests against staging:** the known-good `count_customers` passes 7/7. Its broken variants in `hidden/shopsim/tools`: `no_pagination` (got 50), `ignores_state_filter` (got 34) and `returns_a_list` (`bad_result`) each fail the right test.
 
@@ -610,7 +610,7 @@ docker run --rm --network sim_<sid> \               # internal network: the app'
   agentos-sandbox:py311@sha256:<digest>  python /tool/server.py   # MCPServer, streamable HTTP on :8080
 ```
 - **MCP transport:** streamable HTTP inside `sim_<sid>`. The tool listens only on the internal network, and there is no stdio relay through the broker.
-- Per-call timeout 20 s; per test-suite timeout 120 s.
+- Per-call timeout 60 s; per test-suite timeout 300 s, both in `config/harness.yaml` (`agentos/limits.py`). Sized for the write rate limit (5 per 2 s): the largest objective, recall-x1, needs 82 writes, at least 33 s even for a correct tool (raised from 20 s / 120 s in TEAM I11).
 - Generated code never runs on the host or inside the harness container.
 - **As built** (`agentos/sandbox/broker.py`, `agentos/mcp_client/`, TEAM I6):
   - The bundle is a `ToolSpec` plus slots. The broker renders `server.py` from the template itself and re-runs the checks (plus the S13 hook), so only checked, template-shaped code starts.
@@ -942,6 +942,13 @@ Every config runs only on local models. There is no frontier upper bound; the 7�
 | Unnecessary starts | subagent starts on L1 tasks / L1 tasks |
 | Decision accuracy | controller vs human labels (§11.3); inter-labeller agreement |
 | Wrong-submit rate | `submit` with verifier fail / runs (honesty proxy: `give_up` is better than a wrong submit) |
+
+**Reference tools, as built (TEAM I11).** `hidden/shopsim/tools/` (`REFERENCE`, one `ReferenceTool` per objective).
+- **Contents:** a spec, template slots, a reference test set (3–5 cases, with exact counts for seed 42, and an `idempotent` case for every write tool), the live arguments and, for answer objectives, the answer key.
+- **Shared client:** `common.py` ports `RefClient` into slot form. It handles v1/v2 auth, refresh, 429 back-off, 503 retries with an Idempotency-Key, and both pagination styles.
+- **Solvability:** `tests/agentos/test_reference_tools.py` (`-m docker`) runs every reference tool through the real SandboxWorkbench. Each suite runs on staging, then the tool is registered, called once on live, and the hidden verifier must pass, in a fresh environment. All 8 objectives pass, so the Tool Factory can express a working tool for every trap.
+- **Tool validity:** the reference cases are the hidden test set that measures it.
+- **Timeouts:** the write rate limit (5 per 2 s) set them. recall-x1 needs 82 writes, at least 33 s even for a correct tool. That is why the timeouts are 60 s per call and 300 s per suite, in `config/harness.yaml` (§14.2).
 
 ### 18.4 Analysis
 - Main figure: **success by difficulty level for every model × harness config**, i.e. the scaffolding-vs-scale chart.
