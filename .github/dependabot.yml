@@ -1,0 +1,11 @@
+# Keeps the workflow actions current. Python dependencies are deliberately not auto-bumped:
+# uv.lock and the sandbox's locked deps are part of run reproducibility (PLAN §14.3); bump them by hand.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

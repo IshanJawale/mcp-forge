@@ -157,7 +157,7 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Sandbox Broker HTTP API for one session (PLAN §14.2)")
     parser.add_argument("--session", required=True)
     parser.add_argument("--network", default="agentos_sim", help="the session's sim network name")
-    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--host", default="0.0.0.0")  # nosec B104  # the broker listens inside its container on the internal agent network
     parser.add_argument("--port", type=int, default=8090)
     parser.add_argument("--image", default="agentos/sandbox:dev")
     parser.add_argument("--staging-url", default="http://simapp-staging:8000")
