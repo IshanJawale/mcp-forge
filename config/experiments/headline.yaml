@@ -1,0 +1,11 @@
+# Headline grid on the curated ShopSim tasks (PLAN §18.5: N-S, F-S, FSD-S, N-L, FSD-L).
+name: headline
+configs: [N-S, F-S, FSD-S, N-L, FSD-L]
+objectives: [shopsim-platinum-maharashtra, shopsim-late-pune-march, shopsim-courier-delays,
+             shopsim-delay-compensation, shopsim-recall-x1, shopsim-ticket-escalation,
+             shopsim-rebalance-pune, shopsim-damaged-returns]
+trials: 3
+seed: 42
+app_version: v1
+budgets: {steps: 80}
+parallel_small: 2
