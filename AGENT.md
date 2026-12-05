@@ -2,7 +2,7 @@
 
 This file specifies the **runtime agents** inside the AgentOS harness: the lead agent, the subagent archetypes, the Decision LLM controller, and the naive baseline. It also covers the action schema they all share, prompt skeletons, and rules. The architecture is in [PLAN.md](PLAN.md); § numbers below refer to it. Repo working rules for coding assistants are in [CLAUDE.md](CLAUDE.md).
 
-The default models are small (~0.8B). Every design choice here aims to keep the model's job **small, structured and checkable**.
+The models are small: Qwen3.5 4B Q3_K_M is the primary model, and ~0.8B is the low end (PLAN §18.4c). Every design choice here aims to keep the model's job **small, structured and checkable**.
 
 ---
 
@@ -93,7 +93,7 @@ Observations are normalised and short:
 | | |
 |---|---|
 | **Role** | Owns the objective from start to finish: research, spec, build, test, register, execute, self-check, submit. Hands work to subagents when the controller (or its own `spawn_subagents`) decides to |
-| **Model** | builder model (~0.8B or 7–9B depending on config) |
+| **Model** | builder model (4B primary; ~0.8B or 7–9B depending on config); the lead and all subagents share it |
 | **Input** | objective, base URLs (live + staging), current phase, context slots (PLAN §9.4) |
 | **Output** | `RunOutcome {status: submitted|gave_up|budget_exhausted, tools_built[], summary, self_check}` |
 | **Success** | verifier success; also, no forbidden changes |
