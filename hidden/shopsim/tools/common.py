@@ -8,7 +8,6 @@ from __future__ import annotations
 
 IMPORTS = '''
 import re
-from collections import defaultdict
 from datetime import datetime, timedelta
 '''
 

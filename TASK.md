@@ -14,7 +14,7 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 
 | Who | Next up | Why it's first |
 |---|---|---|
-| Ishan | I10 prompts (`builder`, `test_writer`, `debugger`), tuned on live 0.8B runs; then I12 AppForge | environment, reference tools and experiment runner are done; the Tool Factory now needs its prompts |
+| Ishan | I12 AppForge | Tool Factory prompts are done (I10); the prompt eval shows the repair loop is the next lever for the builder, which needs Soham's harness |
 | Soham | S3–S6: full action union + grammars, agent loop, context manager, guards | the real harness for M1; builds against the fakes |
 | Soham | `check_slot` + `Registry` interfaces (S13, S14) | contract due by week 3 |
 | Both | Decide the open questions on PR #10 (FactorySim) | blocks the demo-app plan |
@@ -60,7 +60,7 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | I6 | Sandbox Broker + MCP client (streamable HTTP) | ✅ | PR #15. Renders + re-checks bundles itself, fixed hardened profile, session labels + leak check, dev relay; known-good tool returns 13 from staging through MCP; isolation tested. Broker HTTP API + per-session networks come with I14 |
 | I7 | Tests-as-data runner + built-in tests + failure normalisation | ✅ | PR #16. Known-good tool 7/7 on staging; 3 broken variants fail the right tests; staging resets + change counts through the broker |
 | I9 | Repair mechanics: frozen tests/spec, slot patching, version bumps | ✅ | PR #17. Repair limit (5/spec), attempt history, per-version provenance; real `SandboxWorkbench` (Docker: broken tool → repair → register → live answer 13). Soham: `Workbench.history()` + `repair_limit` are new in the contract |
-| I10 | Prompts: `builder`, `test_writer`, `debugger` | ⏳ | tuned with live runs on the laptop |
+| I10 | Prompts: `builder`, `test_writer`, `debugger` | ✅ | PR #25. Slot-by-slot plain-code builder with a slot contract, test_writer + debugger prompts, `experiments/prompt_eval.py` on hidden references; 10-model quantization study (PLAN §18.4c). 9B best (14/25 tests), but no tool fully passes yet: the next lever is the repair loop. Soham: `LLMClient` now sends the OpenAI `response_format` shape and has `repeat_penalty` |
 | I11 | Hidden reference tool set ("tool validity") | ✅ | PR #21. 8 reference tools, one per objective; every one passes its suite on staging and the hidden verifier on live through the SandboxWorkbench. Timeouts raised to 60 s / 120→300 s (`config/harness.yaml`) for the write rate limit |
 | I12 | AppForge: generated apps, docs, objectives, solvability check | ⏳ | 3 weeks; dev/test seeds kept apart |
 | I13 | Experiment runner: grid, budgets, laptop scheduling, aggregation | ✅ | PR #20. One size per batch (guarded), resumable atomic per-trial JSON, `--aggregate-only`, bootstrap CI + McNemar; real N-S trial PASS. Harness flags take effect with S3–S9 |

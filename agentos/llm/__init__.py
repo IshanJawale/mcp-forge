@@ -52,6 +52,7 @@ class ModelSettings(BaseModel):
     temperature: float = Field(default=0, ge=0, le=0.3)
     seed: int = Field(default=42, ge=0)
     max_tokens: int = Field(default=1024, ge=1)
+    repeat_penalty: float | None = Field(default=None, ge=1.0, le=1.5)  # llama.cpp; None: server default
     timeout_s: float = Field(default=120, gt=0, allow_inf_nan=False)
 
     @field_validator("base_url")
@@ -145,8 +146,13 @@ class LLMClient:
             "seed": settings.seed,
             "max_tokens": settings.max_tokens,
         }
+        if settings.repeat_penalty is not None:
+            payload["repeat_penalty"] = settings.repeat_penalty
         if json_schema is not None:
-            payload["response_format"] = {"type": "json_schema", "schema": json_schema}
+            # The OpenAI shape: llama.cpp's server accepts it too, while Ollama silently ignores the
+            # llama.cpp-only {"type": "json_schema", "schema": ...} shape (unconstrained output).
+            payload["response_format"] = {"type": "json_schema",
+                                          "json_schema": {"name": "output", "strict": True, "schema": json_schema}}
 
         started = perf_counter()
         try:

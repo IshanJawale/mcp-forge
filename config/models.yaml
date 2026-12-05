@@ -30,3 +30,92 @@ models:
     temperature: 0
     seed: 42
     max_tokens: 256
+
+  # Quantization study (TEAM I10 prompt eval): Ishan's own quantizations, made with Ollama; the GGUF
+  # blobs are hard-linked into data/models/ and served by the same llama.cpp builder container
+  # (config/gpu-quant.env: AGENTOS_BUILDER_GGUF=<checkpoint>). sha256 = the Ollama blob name.
+  quant-q35-0.8b-q4km:
+    model: llm-builder
+    base_url: http://127.0.0.1:8080/v1
+    checkpoint: ollama-qwen3.5-0.8b-q4_k_m.gguf  # qwen3.5-0.8b-q:q4_k_m
+    quantization: Q4_K_M
+    sha256: f58c832dee6963e5aa9ef6847e1410df4d7d8b26ebb902649b0c01025af91254
+    temperature: 0
+    seed: 42
+    max_tokens: 1024
+  quant-q35-2b-q4km:
+    model: llm-builder
+    base_url: http://127.0.0.1:8080/v1
+    checkpoint: ollama-qwen3.5-2b-q4_k_m.gguf  # qwen3.5-2b-q:q4_k_m
+    quantization: Q4_K_M
+    sha256: b4d3de85094905240b571baa7c7ab476e6d133f678151de13cdeec2b3a08bb12
+    temperature: 0
+    seed: 42
+    max_tokens: 1024
+  quant-q35-2b-q3km:
+    model: llm-builder
+    base_url: http://127.0.0.1:8080/v1
+    checkpoint: ollama-qwen3.5-2b-q3_k_m.gguf  # qwen3.5-2b-q:q3_k_m
+    quantization: Q3_K_M
+    sha256: f615294c3365b9209445923ed6d5f1e59d4f5221a4a75399f77ab3ace828cd9e
+    temperature: 0
+    seed: 42
+    max_tokens: 1024
+  quant-q35-2b-q2k:
+    model: llm-builder
+    base_url: http://127.0.0.1:8080/v1
+    checkpoint: ollama-qwen3.5-2b-q2_k.gguf  # qwen3.5-2b-q:q2_k
+    quantization: Q2_K
+    sha256: 09ab551722c21555cf51630d7be38e0e31de8663e371def0f5dfa520ae396416
+    temperature: 0
+    seed: 42
+    max_tokens: 1024
+  quant-q35-4b-q3km:
+    model: llm-builder
+    base_url: http://127.0.0.1:8080/v1
+    checkpoint: ollama-qwen3.5-4b-q3_k_m.gguf  # qwen3.5-4b-q:q3_k_m
+    quantization: Q3_K_M
+    sha256: bf5438d3832635b1c3ffe6b724f458cea0b3628e3c5980183b82a4fc0a544f2c
+    temperature: 0
+    seed: 42
+    max_tokens: 1024
+  quant-q35-4b-q2k:
+    model: llm-builder
+    base_url: http://127.0.0.1:8080/v1
+    checkpoint: ollama-qwen3.5-4b-q2_k.gguf  # qwen3.5-4b-q:q2_k
+    quantization: Q2_K
+    sha256: af9bca7d68493732cf38b61c42d2869f5b8886fcbeb842b377bef9c17fe707cd
+    temperature: 0
+    seed: 42
+    max_tokens: 1024
+  quant-coder30b-iq1s:
+    model: llm-builder
+    base_url: http://127.0.0.1:8080/v1
+    checkpoint: ollama-qwen3-coder-30b-iq1_s.gguf  # qwen3-coder-30b-q:iq1_s
+    quantization: IQ1_S
+    sha256: 143a7bdacaa5a8025b2d5e915624f0d6474d934bed54a4b21cffbf6e1c21ba19
+    temperature: 0
+    seed: 42
+    max_tokens: 1024
+  # Qwen3-Coder 30B-A3B (MoE) through native Ollama on Windows (prompt-eval only): the 18 GB Q4_K_M does not
+  # fit the GPU or the Docker VM, so Ollama splits it between GPU and CPU. `model` is the Ollama tag.
+  ollama-coder30b-q4km:
+    model: forge-coder30b:q4km-ctx8k  # = qwen3-coder:30b with num_ctx 8192
+    base_url: http://127.0.0.1:11434/v1
+    checkpoint: qwen3-coder:30b
+    quantization: Q4_K_M
+    sha256: 1194192cf2a187eb02722edcc3f77b11d21f537048ce04b67ccf8ba78863006a
+    temperature: 0
+    seed: 42
+    max_tokens: 1024
+    timeout_s: 600
+  ollama-coder30b-iq1s:
+    model: forge-coder30b:iq1s-ctx8k  # = qwen3-coder-30b-q:iq1_s with num_ctx 8192
+    base_url: http://127.0.0.1:11434/v1
+    checkpoint: qwen3-coder-30b-q:iq1_s
+    quantization: IQ1_S
+    sha256: 143a7bdacaa5a8025b2d5e915624f0d6474d934bed54a4b21cffbf6e1c21ba19
+    temperature: 0
+    seed: 42
+    max_tokens: 1024
+    timeout_s: 600

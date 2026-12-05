@@ -67,7 +67,7 @@ def test_client_sends_schema_and_records_reply():
         assert str(request.url) == "http://127.0.0.1:8080/v1/chat/completions"
         assert "Authorization" not in request.headers
         body = json.loads(request.content)
-        assert body["response_format"] == {"type": "json_schema", "schema": schema}
+        assert body["response_format"] == {"type": "json_schema", "json_schema": {"name": "output", "strict": True, "schema": schema}}
         assert body["seed"] == 42
         return httpx.Response(200, json={
             "model": "llm-builder",

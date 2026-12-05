@@ -497,6 +497,17 @@ class ToolSpec(BaseModel):
 The template supplies the MCP server boilerplate (MCP Python SDK 2.x, pinned in `docker/sandbox-requirements.txt`), an `httpx` client built from env vars (base URL, API key), an error envelope and logging. **The agent must write auth, pagination, retries, idempotency and filtering itself.** Otherwise the traps would be trivial. Slots:
 `imports_extra` (from an allowlist) · `helpers` · `auth_logic` · `request_logic` · `tool_body`
 
+**Slot contract (builder prompt, TEAM I10).** The builder prompt fixes an interface for the slots:
+- `auth_logic` defines `get_token()` and `renew_token()`;
+- `request_logic` defines `api_get(path, params)` and `get_all(path, params)`, plus `api_write(method, path, body)` for write tools;
+- `tool_body` calls them.
+
+How each function handles a trap is still the model's own code, which it writes from its notes. The contract only tells the model what to define where; a first 0.8B probe without it wrote the whole tool into every slot.
+
+**Harness normalisation:**
+- A `tool_body` written as the whole `def <tool>(...)` is unwrapped to its body (`template.unwrap_tool_body`).
+- Each builder step has a slot-sized output budget (`prompting.SLOT_MAX_TOKENS`).
+
 ```python
 # server.py (rendered)
 from mcp.server.mcpserver import MCPServer   # SDK 2.x name for FastMCP
@@ -977,6 +988,37 @@ Every config runs only on local models. There is no frontier upper bound; the 7�
 - **Status:**
   - The CLI harness wires only `model` for now; `harness`, `subagents` and `controller` take effect when the full harness lands (S3–S9).
   - Verified so far: a dry run of the full headline grid with `FakeExecutor`, and one real N-S trial (PASS).
+
+### 18.4c Prompt eval, as built (TEAM I10)
+`experiments/prompt_eval.py` evaluates the three Tool Factory prompts in isolation, on hidden ground truth (`hidden/shopsim/prompt_eval.py`: notes, reference tools, 6 seeded debugger cases), with the sandbox on staging:
+- **builder:** writes each tool slot by slot from the reference spec and notes, then runs the reference tests with up to `--repairs` debugger-guided repair rounds. Metrics: slot parse, slot check-ok, first-build and after-repair pass.
+- **test_writer:** writes cases for the reference spec. Soundness = cases that pass on the reference tool; sharpness = cases that fail on seeded broken variants.
+- **debugger:** diagnoses a seeded failure. Metrics: right slot, right cause, and whether it suggests changing tests or spec (it must not).
+
+Output goes to `data/prompt_eval/<model>/<run>/`. `experiments/prompt_eval_table.py` merges chunked runs into one comparison row per model.
+
+Results, 2026-12-05/06: one run per model at temperature 0, 3 tools / 25 tests, current prompts. Coder 30B ran through native Ollama, the rest through llama.cpp. Read small differences as noise.
+
+| model | quant | slots clean | tests passed (best round) | test writer valid / sound | debugger slot / cause |
+|---|---|---|---|---|---|
+| Qwen3.5 0.8B (`builder-small`) | Q8_0 | 53% | 8/25 | 67% / 50% | 83% / 67% |
+| Qwen3.5 0.8B | Q4_K_M | 73% | 6/25 | 67% / 22% | 33% / 33% |
+| Qwen3.5 2B | Q4_K_M | 73% | 6/25 | 67% / 83% | 100% / 50% |
+| Qwen3.5 2B | Q3_K_M | 60% | 1/25 | 100% / 72% | 83% / 33% |
+| Qwen3.5 2B | Q2_K | 47% | 0/25 | 67% / 82% | 67% / 33% |
+| Qwen3.5 4B | Q3_K_M | 93% | 8/25 | 67% / 82% | 100% / 100% |
+| Qwen3.5 4B | Q2_K | 87% | 6/25 | 100% / 64% | 83% / 67% |
+| Qwen3.5 9B (`builder-large`) | Q4_K_M | 93% | **14/25** | 67% / 81% | 100% / 100% |
+| Qwen3-Coder 30B-A3B | IQ1_S | 47% | 4/25 | 67% / 39% | 83% / 33% |
+| Qwen3-Coder 30B-A3B | Q4_K_M | 93% | 11/25 | 33% / 85% | 83% / 83% |
+
+**Findings:**
+- No model yet builds a tool that passes all of its tests, so the next lever is the build/repair loop, not the model. Repairs rarely raise the pass count.
+- Quantization hurts code first: on the 2B, Q4→Q3→Q2 gives 6→1→0 tests passed. The structured roles (test writer, debugger) degrade more slowly.
+- The 4B at Q3_K_M (2.8 GB VRAM) matches the 9B on clean slots and diagnosis. It is a candidate middle tier.
+- Qwen3-Coder 30B at Q4_K_M is no better than the 9B, and it needs ~19 GB of RAM split between CPU and GPU.
+
+Serving note: `LLMClient` sends the OpenAI `response_format` shape `{"type": "json_schema", "json_schema": {...}}`. llama.cpp enforces it, and Ollama only enforces that shape.
 
 ### 18.5 Compute estimate (to refine in week 1)
 About 46 tasks × 8 configs × 3 trials ≈ 1,100 runs, plus ablations. Everything runs on the laptop (§15.1). 0.8B runs are cheap and run 2–3 in parallel. 7–9B runs are sequential: at an estimated ≈10 min each (measure in week 3), ≈550 large runs are ≈90 h of overnight batches. Run curated tasks and dev seeds first, then cut the grid if time runs short (headline configs: N-S, F-S, FSD-S, N-L, FSD-L).
