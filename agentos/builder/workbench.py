@@ -4,6 +4,15 @@ The harness maps actions straight onto it:
   write_spec -> write_spec · write_code -> write_slot · write_tests -> write_tests
   run_tests -> run_tests · register_tool -> register · call_tool -> call_tool
 
+Repair mechanics (PLAN §13.6-13.7, TEAM.md I9), also in ToolLedger:
+  - the code of a tested version never changes: the first slot write after a run starts a new
+    version (patch bump; minor bump when the app version changed, `mark_app_changed`);
+  - after a failing run that new version is a repair; at most MAX_REPAIRS per spec, then
+    `repair_limit` and the controller decides respec / re_research / give_up;
+  - spec and tests stay frozen; only a controller respec (minor bump) reopens them;
+  - every run is an `Attempt` in the history (for the Debugger), and every tested version keeps its
+    spec + slots, so a registered version keeps running on live while a newer one is repaired.
+
 Rule violations raise WorkbenchError. The harness turns them into observations for the model,
 so they must be short and actionable. The rules live in ToolLedger and are shared by every
 implementation (FakeWorkbench now, the real Docker-backed Workbench later), so the fake behaves
@@ -13,6 +22,8 @@ exactly like the real thing.
 from __future__ import annotations
 
 from typing import Any, Literal, Protocol, runtime_checkable
+
+from pydantic import BaseModel
 
 from agentos.schemas.tools import (
     SLOT_NAMES,
@@ -41,9 +52,11 @@ ErrorCode = Literal[
     "not_tested",          # register before a passing test run
     "tests_failing",       # register after a failing run
     "not_registered",      # call_tool on live with an unregistered tool
+    "repair_limit",        # MAX_REPAIRS failed repairs on this spec: the controller decides
 ]
 
 MIN_TEST_CASES = 3  # AGENT.md §4.3
+MAX_REPAIRS = 5  # per spec (PLAN §13.6)
 REQUIRED_SLOTS: tuple[SlotName, ...] = ("tool_body",)
 
 
@@ -66,6 +79,8 @@ class Workbench(Protocol):
 
     async def register(self, tool: str) -> RegisteredTool: ...
 
+    def history(self, tool: str) -> list[Attempt]: ...  # every test run so far, oldest first
+
     async def call_tool(self, tool: str, args: dict[str, Any], target: Target = "live") -> ToolCallResult: ...
 
     def state(self, tool: str) -> ToolState: ...
@@ -81,6 +96,27 @@ def bump(version: str, part: Literal["major", "minor", "patch"]) -> str:
     return f"{major}.{minor}.{patch + 1}"
 
 
+AttemptKind = Literal["build", "repair", "edit", "respec"]
+
+
+class Attempt(BaseModel):
+    """One test run of one version: what the Debugger sees as the attempt history."""
+
+    version: str
+    kind: AttemptKind  # build = first version of a spec; repair = after a failing run; edit = after a passing one
+    slots_changed: list[SlotName]
+    passed: bool
+    summary: str  # TestReport.summary()
+    failing: list[str] = []  # names of failing tests (or static rules)
+
+
+class VersionRecord(BaseModel):
+    """Provenance of one tested version (PLAN §13.7): exactly what ran."""
+
+    spec: ToolSpec
+    slots: dict[SlotName, str]
+
+
 class _Entry:
     def __init__(self, spec: ToolSpec) -> None:
         self.spec = spec
@@ -88,10 +124,18 @@ class _Entry:
         self.slots: dict[SlotName, str] = {}
         self.cases: list[TestCase] = []
         self.frozen = False
-        self.repairs = 0
-        self.needs_bump = False  # set by a failing run; the next slot write starts a repair
+        self.repairs = 0  # all repairs of this tool
+        self.spec_repairs = 0  # repairs since the current spec (MAX_REPAIRS applies here)
+        self.kind: AttemptKind = "build"  # what the next run will be recorded as
+        self.changed: set[SlotName] = set()  # slots written since the last run
+        self.app_changed = False  # the next new version is a minor bump (v2-driven fix)
         self.last_report: TestReport | None = None
         self.registered_version: str | None = None
+        self.history: list[Attempt] = []
+        self.versions: dict[str, VersionRecord] = {}
+
+    def tested(self) -> bool:
+        return self.last_report is not None and self.last_report.version == self.version
 
     def lifecycle(self) -> str:
         if self.registered_version == self.version:
@@ -126,6 +170,10 @@ class ToolLedger:
         entry.version = entry.spec.version
         entry.slots = dict(cur.slots)
         entry.repairs = cur.repairs
+        entry.kind = "respec"
+        entry.changed = set(cur.slots)
+        entry.history = list(cur.history)
+        entry.versions = dict(cur.versions)
         self._tools[spec.tool_name] = entry
 
     def slot(self, tool: str, slot: str, content: str) -> _Entry:
@@ -134,11 +182,20 @@ class ToolLedger:
             raise WorkbenchError("invalid_slot", f"Unknown slot '{slot}'. Slots: {', '.join(SLOT_NAMES)}.")
         if not content.strip():
             raise WorkbenchError("empty_slot", f"Slot '{slot}' is empty.")
-        if e.needs_bump:  # first change after a failing run = one repair
-            e.version = bump(e.version, "patch")
-            e.repairs += 1
-            e.needs_bump = False
+        if e.tested():  # the code of a tested version never changes: start a new version
+            assert e.last_report is not None
+            repair = not e.last_report.passed
+            if repair and e.spec_repairs >= MAX_REPAIRS:
+                raise WorkbenchError("repair_limit", f"{MAX_REPAIRS} repairs of '{tool}' still fail. Stop patching; "
+                                                     "the controller decides: respec, re_research or give_up.")
+            e.version = bump(e.version, "minor" if e.app_changed else "patch")
+            e.app_changed = False
+            e.kind = "repair" if repair else "edit"
+            if repair:
+                e.repairs += 1
+                e.spec_repairs += 1
         e.slots[slot] = content  # type: ignore[index]
+        e.changed.add(slot)  # type: ignore[arg-type]
         return e
 
     def tests(self, tool: str, cases: list[TestCase]) -> _Entry:
@@ -166,7 +223,26 @@ class ToolLedger:
         e = self._get(tool)
         e.frozen = True
         e.last_report = report
-        e.needs_bump = not report.passed
+        failing = [f.rule for f in report.static_findings] if not report.static_ok else \
+            [r.name for r in report.results if not r.passed]
+        e.history.append(Attempt(version=e.version, kind=e.kind, slots_changed=sorted(e.changed), passed=report.passed,
+                                 summary=report.summary(), failing=failing))
+        e.versions[e.version] = VersionRecord(spec=e.spec.model_copy(update={"version": e.version}), slots=dict(e.slots))
+        e.changed.clear()
+
+    def mark_app_changed(self, tool: str) -> None:
+        """The app moved (e.g. v1 → v2): the next new version of this tool is a minor bump."""
+        self._get(tool).app_changed = True
+
+    def history(self, tool: str) -> list[Attempt]:
+        return list(self._get(tool).history)
+
+    def record(self, tool: str, version: str) -> VersionRecord:
+        """Spec + slots of a version: a tested one, or the current (possibly untested) one."""
+        e = self._get(tool)
+        if version == e.version and not e.tested():
+            return VersionRecord(spec=e.spec.model_copy(update={"version": e.version}), slots=dict(e.slots))
+        return e.versions[version]
 
     def register(self, tool: str) -> RegisteredTool:
         e = self._get(tool)

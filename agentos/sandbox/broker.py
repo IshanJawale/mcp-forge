@@ -23,7 +23,7 @@ import re
 import tempfile
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -59,6 +59,7 @@ asyncio.run(main())
 class BrokerConfig(BaseModel):
     model_config = ConfigDict(frozen=True)
 
+    role: Literal["staging", "live"] = "staging"  # which app the tools reach; part of every name
     image: str = "agentos/sandbox:dev"  # pin by digest for experiments (PLAN §14.3)
     network: str = "agentos_sim"
     app_base_url: str = "http://simapp-staging:8000"  # tests run only against staging (CLAUDE.md)
@@ -142,10 +143,9 @@ class SandboxBroker:
             raise BrokerError("docker_failed", f"docker {args[0]} failed: {(err or out).strip()[:300]}")
         return out
 
-    @staticmethod
-    def _names(session: str, tool: str, version: str) -> tuple[str, str]:
-        base = f"agentos-tool-{session[:12]}-{tool.replace('_', '-')}-{version.replace('.', '-')}"
-        return base, f"agentos-vol-{session[:12]}-{tool.replace('_', '-')}-{version.replace('.', '-')}"
+    def _names(self, session: str, tool: str, version: str) -> tuple[str, str]:
+        key = f"{session[:12]}-{self.config.role}-{tool.replace('_', '-')}-{version.replace('.', '-')}"
+        return f"agentos-tool-{key}", f"agentos-vol-{key}"
 
     def _labels(self, session: str, tool: str, version: str) -> list[str]:
         return ["--label", f"{LABEL}={session}", "--label", f"agentos.tool={tool}", "--label", f"agentos.version={version}"]
