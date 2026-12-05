@@ -110,3 +110,9 @@ params = {k: v for k, v in {"tier": tier, "state": state}.items() if v}
 return [c["id"] for c in iter_cursor("/customers", params)]
 '''}, {"platinum_maharashtra", "builtin_schema_0", "builtin_fuzz"}),
 }
+
+# The reference set (I11) builds on the definitions above, so it is imported last.
+from hidden.shopsim.tools.reference import REFERENCE  # noqa: E402
+from hidden.shopsim.tools.types import ReferenceTool  # noqa: E402
+
+__all__ = ["AUTH", "BROKEN", "CASES", "COUNT_CUSTOMERS", "KNOWN_GOOD", "REFERENCE", "REQUEST", "ReferenceTool"]
