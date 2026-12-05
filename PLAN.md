@@ -938,6 +938,27 @@ The harness ↔ Control API link runs on `agent_<sid>`: the harness receives the
 - **Pre-warmed environments:** before the demo, launch the app and agent, so a click shows "ready" immediately.
 - **Streamlit fallback** on the same Control API, if the Next.js frontend falls behind schedule.
 
+### 17.6 FactorySim: the demo application
+The live demo runs on **FactorySim** (`factorysim/`), a deterministic electronics-plant digital twin: two lines (`LINE-A` M1→M2→M3, `LINE-B` M4→M5→M6), junctions J1–J4, crossover belts and `QC-1` (no bypass). ShopSim stays the experiment-grid app. FactorySim serves **the same contract as ShopSim** (§6), so the Env Manager, SimEnv, Sandbox Broker, harness and verifier wiring are reused unchanged. `agentos/apps.py` is the one table that differs per app: image, fake task credential, docs corpus, objectives.
+- **Server:** `factorysim serve --role --seed --version`. Public API on :8000 under `/v1/factory/*`: `X-API-Key`, error envelope, cursor-paginated `/batches`, POSTs need `Idempotency-Key`. Admin API on :9000: the SimEnv routes plus `/admin/fault` (recorded into the scenario), `/admin/scenario`, `/admin/tick` and `/admin/clock`. The clock is the demo-only realtime ticker.
+- **Determinism:** GETs never advance time. Each write advances `ticks_per_write` (1). The realtime clock is stopped during a run. The state depends only on the seed, the scenario and the requests.
+- **Objectives** (`factorysim/objectives/factorysim.yaml`): 3 answer objectives and 2 action objectives (`factorysim-recover-m2-overheat`, `factorysim-recover-m5-jam`). Each carries a public `scenario` (faults and ticks applied at launch and on every reset, via `AppRequest.scenario`). Action objectives also carry `settle_ticks`, which the control plane advances before the hidden verifier reads the after-snapshot.
+- **Hidden verifier** (`hidden/factorysim/objectives.py`, deterministic, LLM-free). A recovery passes only if:
+  - the failed machine stays offline and is not repaired;
+  - there are 0 capacity violations;
+  - the plant stays within the power budget;
+  - QC is at least 95 % with no bypass;
+  - throughput is at least max(8, 0.7 × baseline);
+  - at most 1 batch is blocked.
+
+  Hidden reference tools prove each objective is solvable through the Tool Factory (`tests/factorysim/test_env_docker.py`).
+- **Agent view:** the 16-page docs corpus in `factorysim/docs/` (RAG) and `FactoryProbe` (GET-only `api_probe`). The harness image carries only these docs and objectives. It never carries the engine or `hidden/`.
+- **Control Centre:**
+  - The dashboard twin polls the live app's admin snapshot (control plane only).
+  - Operator faults go through the admin API and are mirrored to staging, so sandbox tests see the same faulted plant.
+  - A chat message maps to a public objective and starts a normal session (§17.1).
+  - `env.twin` events in the session log let replay animate the plant.
+
 ---
 
 ## 18. Experiments

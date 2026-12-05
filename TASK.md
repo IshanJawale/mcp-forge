@@ -14,9 +14,9 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 
 | Who | Next up | Why it's first |
 |---|---|---|
-| Ishan | FactorySim as the real demo app: isolated FactorySim environments, the real harness on FactorySim objectives, I10 builder in the write harness, I18 medium profile (PLAN §17.5) | FactorySim is the main demo; Soham's Control Centre currently runs a scripted pipeline with host `exec` |
+| Ishan | I19: finish FactorySim as the real demo (Control Centre on real sessions, live 4B run + recording), then I18 medium profile (PLAN §17.6) | FactorySim is the main demo; app server, app-aware harness and the I10 builder are in |
 | Ishan | then I12 AppForge | |
-| Soham | Run live acceptance and tune the prompts (S3–S9) | All four worker roles and controller paths are wired; live multi-model acceptance runs on the GPU laptop remain |
+| Soham | Run live acceptance and tune the prompts (S3–S9), on ShopSim and FactorySim objectives | All four worker roles and controller paths are wired. New for you: the builder subagent and an empty `write_code` now write slots in plain code (`agentos/subagents/builder.py`), `LLMClient.tuned`, `WriteCode.content` defaults to "", `AppRequest.scenario`, `agentos/apps.py` |
 | Both | Decide the open questions on PR #10 (FactorySim) | blocks the demo-app plan |
 
 ---
@@ -69,6 +69,7 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | I15 | GPU model serving (CUDA llama.cpp, small/large profiles, 9B checkpoint) | ✅ | PR #8, #12. Small 257 tok/s, 3.1 GB; large 58 tok/s, 5.7 GB. VM crash fixed with `--load-mode none` (PLAN §15.1) |
 | I16 | Live runs + recordings for both tracks | 🟡 | PR #8, #12. Recorder + replay ✅; 0.8B and 9B recordings ✅ (each: 1 pass, 2 budget-exhausted; 9B replies bit-identical across sessions). Ongoing: milestone live checks |
 | I17 | 💡 Laya decision model: dataset, fine-tune, evaluate | ⏳ | PLAN §11.4; weeks 7–9; needs S9 decision logging |
+| I19 | FactorySim as the real demo app (PLAN §17.6) | 🟡 | Standalone `factorysim serve` with ShopSim's contract, 16-page docs, 5 objectives with fault scenarios, hidden verifier + reference recovery tools, Docker image. `agentos/apps.py` makes the harness, Env Manager, broker and control plane app-aware (`FactoryProbe`, scenario-aware clean start, settle before verify). I10 slot-by-slot builder now runs inside the write harness. Open: Control Centre on real sessions (replacing the scripted `factory_agent.py` with host `exec`), a live 4B run + recording |
 | I18 | Primary model: medium profile (Qwen3.5 4B Q3_K_M) for the lead + subagents | ⏳ | Decided 2026-12-06 (PLAN §18.4c). Measure `-np 4` for 0.8B / 4B / 9B; `gpu-medium.env` + `builder-medium`; drop the temporary `quant-*` / `ollama-coder30b-*` entries; prompt eval under 4 concurrent slots; N-M / FSD-M configs; 4B recordings for Soham |
 
 ## Soham: agent brain and demo surface

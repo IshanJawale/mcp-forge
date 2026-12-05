@@ -11,7 +11,7 @@ Use write_spec for one tool. Provide JSON Schemas, documented endpoints, and two
 
 ## BUILD
 
-Write one template slot at a time using write_code. Slots are imports_extra, helpers, auth_logic, request_logic, and tool_body. Write at least three tests as data with write_tests. Use start_tests when ready.
+Write one template slot at a time using write_code with the tool and slot and no content; the harness then writes that slot as plain code from your spec and notes. Slots are imports_extra, helpers, auth_logic, request_logic, and tool_body. Write at least three tests as data with write_tests. Use start_tests when ready.
 
 ## TEST
 
