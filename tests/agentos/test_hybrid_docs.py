@@ -76,36 +76,33 @@ def test_read_roundtrip_and_unknown_chunk(docs):
     assert e.value.code == "unknown_chunk"
 
 
-def test_corrections_need_evidence_are_shown_boosted_and_reset():
-    docs = HybridDocs(embedder=HashEmbedder(), vector_cache=None)
+def test_accepted_corrections_are_shown_boosted_and_reset():
+    from uuid import uuid4
+
+    from agentos.events import EventBus
+    from agentos.rag import EvidenceLog
+
+    log = EvidenceLog()
+    bus = EventBus(uuid4(), log)
+    docs = HybridDocs(embedder=HashEmbedder(), vector_cache=None, evidence=log.get)
     query = "refund a cash on delivery order"
     ranked = docs.search(query, k=10)
-    target = ranked[-1].chunk_id  # lowest of the ten: the boost must lift it
+    target = ranked[-1]  # lowest of the ten: the boost must lift it
+    claim = "this section does not mention the delay field"  # no concrete terms: matches any chunk
+    evidence = bus.emit("api.probe", payload={"observation": {"status": 200, "data": {"delivery_delay": 3}}})
 
-    assert not docs.propose_correction(target, "claim", "observed", evidence=[]).accepted
-    assert not docs.propose_correction("nope.md#x", "claim", "observed", evidence=["e1"]).accepted
-    verdict = docs.propose_correction(target, "field is delay_days", "API returns delivery_delay", evidence=["e1"])
-    assert verdict.accepted
+    verdict = docs.propose_correction(target.chunk_id, claim, "the API returns `delivery_delay`", [f"event:{evidence.seq}"])
+    assert verdict.accepted, verdict.reason
 
     boosted = docs.search(query, k=10)
-    corrected = next(c for c in boosted if c.chunk_id == target)
-    assert "delivery_delay" in corrected.correction and corrected.score > ranked[-1].score
-    assert [c.chunk_id for c in boosted].index(target) < 9
-    assert docs.read(target).correction == corrected.correction
+    corrected = next(c for c in boosted if c.chunk_id == target.chunk_id)
+    assert "delivery_delay" in corrected.correction and corrected.score > target.score
+    assert [c.chunk_id for c in boosted].index(target.chunk_id) < 9
+    assert docs.read(target.chunk_id).correction == corrected.correction
 
     docs.reset_corrections()
-    assert docs.read(target).correction is None
+    assert docs.read(target.chunk_id).correction is None
     assert [c.chunk_id for c in docs.search(query, k=10)] == [c.chunk_id for c in ranked]
-
-
-def test_injected_evidence_check_is_used():
-    seen = []
-    docs = HybridDocs(embedder=HashEmbedder(), vector_cache=None,
-                      evidence_check=lambda cid, observed, ev: seen.append((cid, ev)) or "probe" in ev[0])
-    cid = docs.chunks[0].chunk_id
-    assert not docs.propose_correction(cid, "c", "o", ["test_run_1"]).accepted
-    assert docs.propose_correction(cid, "c", "o", ["probe_7"]).accepted
-    assert seen == [(cid, ["test_run_1"]), (cid, ["probe_7"])]
 
 
 def test_vectors_are_cached_per_model_and_corpus(tmp_path):

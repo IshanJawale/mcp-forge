@@ -29,7 +29,7 @@ from agentos.events import EventBus, JsonlSink
 from agentos.harness.readonly import ReadOnlyHarness
 from agentos.harness.shop_probe import ShopProbe
 from agentos.llm import LLMClient, ModelsConfig
-from agentos.rag import HybridDocs
+from agentos.rag import EvidenceLog, HybridDocs
 from hidden.shopsim.objectives import verify  # operator side: the verifier never reaches the agent
 from simapp.config import SimAppConfig
 
@@ -53,9 +53,11 @@ async def record_one(objective_id: str, model_key: str, config: ModelsConfig, do
         if not clean.ok:
             raise RuntimeError(f"app not clean before {objective_id}: {clean.problems}")
         await env.begin()
-        events = EventBus(uuid4(), JsonlSink(log))
+        evidence = EvidenceLog(JsonlSink(log))
+        events = EventBus(uuid4(), evidence)
         llm = LLMClient(config, model_key, events=events)
-        docs.reset_corrections()
+        docs.reset_corrections()  # independent trials (PLAN §12.2)
+        docs.evidence = evidence.get
         async with httpx.AsyncClient(base_url=env.public_url, trust_env=False, timeout=10) as http:
             outcome = await ReadOnlyHarness(llm, docs, ShopProbe(http, SimAppConfig(version=VERSION)), events).run(objective)
         answer = json.loads(outcome.answer_json) if outcome.answer_json is not None else None
