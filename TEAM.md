@@ -3,6 +3,8 @@
 How the remaining work in [PLAN.md](PLAN.md) is divided so both of us can build in parallel. The
 design is still defined in PLAN.md. This file covers only **who does what and in what order**.
 
+**Progress tracking:** the status of every task below lives in [TASK.md](TASK.md). Update it in the same PR as the work.
+
 ## The idea in one line
 
 Each person owns **one core contribution** end to end, and we agree on the interfaces between them in
