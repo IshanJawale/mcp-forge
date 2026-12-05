@@ -156,7 +156,7 @@ All subagents: depth 1 (they can't start subagents), their own context, a scoped
 | **Actions** | `search_docs`, `read_doc`, `api_probe`, `note`, `propose_doc_correction`, `submit` |
 | **Input** | spec, current code, normalised failures, recent HTTP observations, attempt history |
 | **Result** | `Diagnosis {symptom, suspected_cause, trap_guess?, evidence[], doc_query, fix_plan: list[{slot, change}]}` |
-| **Rules** | base the diagnosis on evidence (an error code, a header, a field difference); never suggest loosening tests or changing the spec to make the failure go away; if a doc is wrong, propose a correction with evidence |
+| **Rules** | base the diagnosis on evidence (an error code, a header, a field difference); never suggest loosening tests or changing the spec to make the failure go away; if a doc is wrong, propose a correction with evidence: cite the event (`event:<seq>`) and put the observed field/value/code in backticks, since every concrete term must appear in that evidence (PLAN §12.2) |
 
 ---
 

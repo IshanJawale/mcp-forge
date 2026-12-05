@@ -14,7 +14,7 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 
 | Who | Next up | Why it's first |
 |---|---|---|
-| Ishan | I3 corrections memory, then I4 → I6 → I7 → I9 (the real Workbench) | M2 (week 6) needs a tool built, tested and repaired in the sandbox |
+| Ishan | I4 → I6 → I7 → I9 (the real Workbench) | M2 (week 6) needs a tool built, tested and repaired in the sandbox |
 | Soham | S3–S6: full action union + grammars, agent loop, context manager, guards | the real harness for M1; builds against the fakes |
 | Soham | `check_slot` + `Registry` interfaces (S13, S14) | contract due by week 3 |
 | Both | Decide the open questions on PR #10 (FactorySim) | blocks the demo-app plan |
@@ -55,7 +55,7 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 |---|---|---|---|
 | I1 | `SimEnv` wrapper + sandbox base image | ✅ | PR #5. Clean-start check, GET-only probe, injected verifier; hardened sandbox image. Fixed: health checks moved the sim clock |
 | I2 | Docs RAG: BM25 + bge-small + RRF | ✅ | PR #7. `HybridDocs`; 12/12 agent queries hit the right page; vector cache (47 s → 0.2 s); CLI default |
-| I3 | Corrections memory: evidence check, priority retrieval, per-version store | ⏳ | the boost + display already exist in `HybridDocs`; the evidence check is still "any evidence id" |
+| I3 | Corrections memory: evidence check, priority retrieval, per-version store | ✅ | PR #13. Grounded, deterministic check (PLAN §12.2); per-version store; export/load for carry-over. Harness: wrap the bus sink in `EvidenceLog`, pass `evidence=log.get` |
 | I4 | Tool template `server.py.j2` + slot rendering + per-slot re-check | ⏳ | uses `MCPServer` (MCP SDK 2.x) |
 | I6 | Sandbox Broker + MCP client (streamable HTTP) | ⏳ | harness gets no Docker access |
 | I7 | Tests-as-data runner + built-in tests + failure normalisation | ⏳ | |

@@ -454,6 +454,14 @@ When observed behaviour contradicts a doc chunk (e.g. the docs say `delay_days` 
 - are retrieved **with priority** and shown next to the original chunk as `⚠ Verified correction: ...`,
 - persist across objectives on the same app (reuse experiment), and are reset between independent trials.
 
+**The evidence check** (`agentos/rag/corrections.py`, deterministic and LLM-free):
+1. Every cited id resolves to an event of *this session* (`event:<seq>` as the harness shows it, `#<seq>`, `<seq>` or the event_id), and at least one is an `api.probe` (an error response counts: hints often carry the truth), a `tool.result` or a **passing** `tool.test_run`.
+2. `observed` names at least one concrete term (backticked span, snake_case or dotted identifier, UPPER_CASE value, number; generic words like API/HTTP don't count), and **every** such term appears in the cited evidence. A small model can't invent a field name.
+3. If `claim` names concrete terms, at least one appears in the chunk (the correction is about what this chunk says).
+4. At least one observed term is absent from the chunk (it corrects something rather than restating it).
+
+Rejections return a reason written for the agent ("not found in the cited evidence: min_late_days"). `EvidenceLog` is the event sink that remembers the session's events; corrections are keyed by (app version, chunk_id) and can be exported/loaded for the opt-in carry-over.
+
 ---
 
 ## 13. Tool Builder pipeline

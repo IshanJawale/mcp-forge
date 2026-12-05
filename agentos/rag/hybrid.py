@@ -1,4 +1,4 @@
-"""HybridDocs: the real DocsIndex (PLAN §12.1, TEAM.md I2).
+"""HybridDocs: the real DocsIndex (PLAN §12.1, TEAM.md I2) with the corrections memory (§12.2, I3).
 
 BM25 (lexical: exact field names, error codes, endpoints) + a small local embedder (semantic:
 "money back for COD" → refund policy), merged by reciprocal rank fusion, top-k = 4. The corpus is
@@ -19,7 +19,9 @@ from typing import Protocol
 import numpy as np
 from rank_bm25 import BM25Okapi
 
+from agentos.events import Event
 from agentos.rag.chunking import load_docs
+from agentos.rag.corrections import Correction, CorrectionsStore, check_correction
 from agentos.rag.index import Chunk, CorrectionVerdict, DocsError
 
 DOCS_ROOT = Path(__file__).resolve().parents[2] / "simapp" / "docs"
@@ -73,16 +75,20 @@ def _doc_text(c: Chunk) -> str:
 
 class HybridDocs:
     def __init__(self, app: str = "shopsim", root: Path | None = None, *, embedder: Embedder | None = None,
-                 evidence_check: Callable[[str, str, list[str]], bool] | None = None,
-                 vector_cache: Path | None = CACHE_DIR) -> None:
+                 evidence: Callable[[str], Event | None] | None = None, version: str = "v1",
+                 store: CorrectionsStore | None = None, vector_cache: Path | None = CACHE_DIR) -> None:
+        """`evidence` resolves an evidence ref to this session's event (usually `EvidenceLog.get`);
+        without it every correction is rejected. `store` may be shared across objectives for the
+        opt-in reuse experiment; by default each index has its own (PLAN §12.2)."""
         self.app = app
         self.chunks = load_docs((root or DOCS_ROOT) / app)
         self._by_id = {c.chunk_id: c for c in self.chunks}
         self._bm25 = BM25Okapi([tokenize(_doc_text(c)) for c in self.chunks])
         self._embedder = embedder or FastEmbedder()
         self._vectors = self._chunk_vectors(vector_cache)
-        self._corrections: dict[str, str] = {}
-        self._evidence_check = evidence_check or (lambda chunk_id, observed, evidence: bool(evidence))
+        self.version = version
+        self.corrections = store if store is not None else CorrectionsStore()
+        self.evidence = evidence  # swap per session when one index serves several (experiments/record.py)
 
     def _chunk_vectors(self, cache: Path | None) -> np.ndarray:
         """Embed every chunk, reusing vectors cached under (model, hash of all chunk texts)."""
@@ -122,7 +128,7 @@ class HybridDocs:
             for rank, i in enumerate(ranks, start=1):
                 fused[i] = fused.get(i, 0.0) + 1.0 / (RRF_K + rank)
         for i in fused:
-            if self.chunks[i].chunk_id in self._corrections:
+            if self.corrections.get(self.version, self.chunks[i].chunk_id) is not None:
                 fused[i] += CORRECTION_BOOST
         best = sorted(fused, key=lambda i: (-fused[i], self.chunks[i].chunk_id))[:k]
         return [self._with_correction(self.chunks[i], round(fused[i], 6)) for i in best]
@@ -132,18 +138,26 @@ class HybridDocs:
             raise DocsError("unknown_chunk", f"No chunk '{chunk_id}'. Use search_docs to find chunk ids.")
         return self._with_correction(self._by_id[chunk_id])
 
-    # ------------------------------------------------------------------ corrections (I3 makes the evidence check real)
+    # ------------------------------------------------------------------ corrections memory (PLAN §12.2, I3)
+    def set_version(self, version: str) -> None:
+        """Follow an app version switch: only corrections recorded for this version are shown."""
+        self.version = version
+
     def _with_correction(self, c: Chunk, score: float = 0.0) -> Chunk:
-        return c.model_copy(update={"score": score, "correction": self._corrections.get(c.chunk_id)})
+        correction = self.corrections.get(self.version, c.chunk_id)
+        return c.model_copy(update={"score": score, "correction": correction.text if correction else None})
 
     def propose_correction(self, chunk_id: str, claim: str, observed: str, evidence: list[str]) -> CorrectionVerdict:
+        """The harness emits `doc.correction_accepted` for accepted verdicts (events stay in the harness)."""
         if chunk_id not in self._by_id:
-            return CorrectionVerdict(accepted=False, chunk_id=chunk_id, reason="unknown chunk_id")
-        if not self._evidence_check(chunk_id, observed, evidence):
-            return CorrectionVerdict(accepted=False, chunk_id=chunk_id,
-                                     reason="evidence does not confirm the observed behaviour")
-        self._corrections[chunk_id] = f"Docs say: {claim}. Observed: {observed}."
-        return CorrectionVerdict(accepted=True, chunk_id=chunk_id, reason="evidence confirmed")
+            return CorrectionVerdict(accepted=False, chunk_id=chunk_id, reason="unknown chunk_id; use search_docs")
+        if self.evidence is None:
+            return CorrectionVerdict(accepted=False, chunk_id=chunk_id, reason="no evidence source configured")
+        accepted, reason = check_correction(self._by_id[chunk_id].text, claim, observed, evidence, self.evidence)
+        if accepted:
+            self.corrections.add(Correction(app=self.app, version=self.version, chunk_id=chunk_id, claim=claim,
+                                            observed=observed, evidence=list(evidence)))
+        return CorrectionVerdict(accepted=accepted, chunk_id=chunk_id, reason=reason)
 
     def reset_corrections(self) -> None:
-        self._corrections.clear()
+        self.corrections.reset()
