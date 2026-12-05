@@ -19,6 +19,7 @@ from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, JsonValue
 
+from agentos.api.factory import FactoryControlHub, mount_factory_routes
 from agentos.env.manager import AgentRequest, AppRequest, ContainerRole, EnvError, EnvManager
 from agentos.events import Event, EventType
 from agentos.rag.chunking import load_docs
@@ -148,15 +149,20 @@ def create_app(
     sessions = Sessions(data_dir)
     results_dir = results_dir or ROOT / "data" / "results"
 
+    factory_hub = FactoryControlHub(data_dir=data_dir)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        await factory_hub.start_ticker()
         yield
+        await factory_hub.stop_ticker()
         jobs = list(sessions.jobs.values())
         for job in jobs:
             job.cancel()
         await asyncio.gather(*jobs, return_exceptions=True)
 
     app = FastAPI(title="FORGE Control API", lifespan=lifespan)
+    mount_factory_routes(app, data_dir=data_dir, hub=factory_hub)
 
     @app.exception_handler(EnvError)
     def environment_error(request: Request, exc: EnvError):
