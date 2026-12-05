@@ -15,25 +15,35 @@ AgentOS (AIP-2 project) studies whether **small local models (~0.8B) can learn a
 
 ## Status
 - **Built:** `simapp/` (ShopSim app, admin API, CLI, verifier utils, 32-page docs, 8 objectives), `hidden/shopsim/` (verifiers, reference client + solutions, doc drift list), `tests/simapp/`, `docker/simapp.Dockerfile`, `docker-compose.yml` (SimApp + `inference` profile).
-- **Built in `agentos/`:** contracts + fakes (`schemas/tools.py`, `builder/`, `rag/`), `rag/hybrid.py` HybridDocs (BM25 + bge-small + RRF, the real docs index; `--docs hybrid` is the CLI default), `env/` SimEnv (reset, snapshot, version, GET probe, clean-start check, injected verifier) + Env Manager (`manager.py` contract, `FakeEnvManager`, `DockerEnvManager`: per-session app + agent environments, `run_objective`), `sandbox/service.py` broker HTTP API + `RemoteBroker`, `docker/agent.Dockerfile` (harness + broker images), `rag/corrections.py` (evidence-checked corrections), `builder/template.py` + `templates/server.py.j2` (tool template, per-slot re-check), `sandbox/` Sandbox Broker + `mcp_client/` (generated tools run hardened on `agentos_sim`, reached over MCP), `builder/runner.py` (tests-as-data runner + built-in tests), `builder/sandboxed.py` SandboxWorkbench (the real Workbench: repair limit, attempt history, per-version provenance), `docker/sandbox.Dockerfile` (locked deps), and Soham's `llm/`, `events/`, `schemas/actions.py`, read-only harness.
-- **Planned:** the rest of `agentos/`, `appforge/`, `templates/`, `config/`, `experiments/`, `dashboard/`.
+- **Built (`factorysim/` + Factory Control Centre):** modular deterministic electronics manufacturing digital twin (`factorysim/engine.py`, `models.py`, `api.py`, `cli.py`, 6-page RAG corpus in `factorysim/docs/`), FORGE factory agent pipeline (`agentos/factory_agent.py`), Control API SSE extensions (`agentos/api/factory.py` mounted inside `agentos/api/__init__.py`), and Next.js `FORGE | Factory Control Centre` (`dashboard/app/page.tsx`, `factory-control-centre.tsx`, `isometric-factory.tsx`, with ShopSim preserved at `/operator` and static replay at `/replay`). See **[HANDOFF.md](HANDOFF.md)** for full architecture, integration details, and next steps.
+- **Built in `agentos/`:** contracts + fakes (`schemas/tools.py`, `builder/`, `rag/`), `rag/hybrid.py` HybridDocs (BM25 + bge-small + RRF, the real docs index; `--docs hybrid` is the CLI default), `env/` SimEnv (reset, snapshot, version, GET probe, clean-start check, injected verifier) + Env Manager (`manager.py` contract, `FakeEnvManager`, `DockerEnvManager`: per-session app + agent environments, `run_objective`), `sandbox/service.py` broker HTTP API + `RemoteBroker`, `docker/agent.Dockerfile` (harness + broker images), `rag/corrections.py` (evidence-checked corrections), `builder/template.py` + `templates/server.py.j2` (tool template, per-slot re-check), `sandbox/` Sandbox Broker + `mcp_client/` (generated tools run hardened on `agentos_sim`, reached over MCP), `builder/runner.py` (tests-as-data runner + built-in tests), `builder/sandboxed.py` SandboxWorkbench (the real Workbench: repair limit, attempt history, per-version provenance), `docker/sandbox.Dockerfile` (locked deps), and Soham's `llm/`, `events/`, `schemas/actions.py`, read-only harness, write harness, subagent workers, naive baseline, and controller traces.
+- **Planned:** AppForge (`appforge/`), full Docker `SandboxBroker` wiring for `factorysim/` (replacing the in-process ASGI shadow twin fallback), multi-machine recovery scenarios / full `WriteHarness` 9B integration for `factorysim/`, and experiment grid runs.
 - See `simapp/README.md` before changing ShopSim. Never "fix" the intentional doc drift.
+
+## FactorySim & Control Centre Guide (for continuing work)
+Read **[HANDOFF.md](HANDOFF.md)** before modifying the factory digital twin or frontend. Key entrypoints:
+- **Simulation engine:** `factorysim/engine.py` (`FactorySimEngine`) models two interconnected lines (`LINE-A`: `M1-SMT-A` → `M2-REFLOW-A` → `M3-AOI-A`; `LINE-B`: `M4-SMT-B` → `M5-PRESS-B` → `M6-TEST-B`), junctions `J1`–`J4`, crossover belts `C-X12`/`C-X23`, and `QC-1` (`bypass_allowed=False`). Unthrottled diversion without `J3-XOVER-2` return overflows `M6-TEST-B`; throttling + crossover balancing restores throughput with 0 capacity violations and `M2-REFLOW-A` kept offline.
+- **Factory agent & Control API:** `agentos/factory_agent.py` (`run_factory_chat`) runs telemetry `TestClient` probes, `HybridDocs` (`BM25Okapi` + `HashEmbedder` fallback when `fastembed`/`onnxruntime` is absent on Intel macOS), SQLite `Registry` discovery, `templates/server.py.j2` + `check_slot()`, staging checks on `engine.clone()`, repair `0.1.0 → 0.1.1`, live execution, and verifier/LLM judge (`http://127.0.0.1:8080/v1`, labeled `live-llm` vs `deterministic-preview`). Mounted via `mount_factory_routes()` in `agentos/api/__init__.py`.
+- **Frontend:** `dashboard/app/factory-control-centre.tsx` + `isometric-factory.tsx` connect to `/control/v1/factory/stream` (with an `850ms` `/control/v1/factory/state` fallback guard against Next.js rewrite proxy buffering) and `/control/factory/chat/{id}/events`. Routes: `/` and `/factory` (Control Centre), `/operator` (ShopSim), `/replay` (fixture replay).
+- **Intel macOS (`x86_64`) note:** `uv sync` fails on `onnxruntime==1.32.0` (no x86_64 macOS wheel); `.venv/bin/python` and `.venv/bin/pytest` are already provisioned with the working dependencies.
+- **Next high-value improvements:** (1) let `llm-builder` / `builder-large` generate the full `tool_body` Python slot rather than parameterizing the recovery template; (2) route `factory_agent.py` staging/live execution through `DockerEnvManager` + `SandboxBroker` when Docker images are built; (3) add recovery support & UI prompts for failures on other machines (`M1`, `M3`, `M4`, `M5`, `M6`), not just `M2-REFLOW-A`; (4) expose `FactorySim` under `WriteHarness` as an `ActionObjective`.
 
 ## Stack
 Python 3.11+, `uv`, Pydantic v2, official MCP Python SDK 2.x (`MCPServer`, formerly FastMCP; streamable HTTP inside the sandbox network), our own asyncio harness (no LangGraph/LangChain), llama.cpp `llama-server` (GGUF, JSON-schema grammars, parallel slots, CUDA 12.8+ build), FastAPI + SQLite (SimApp, API), rank-bm25 + fastembed (bge-small, ONNX), Docker Compose, Next.js dashboard, pytest, ruff, bandit.
 
-## Repo map (planned)
+## Repo map
 ```
 simapp/        ShopSim app (api/, seed, admin, cli), verifier utils, objectives/, docs/shopsim/ (RAG corpus)
+factorysim/    FactorySim digital twin (engine.py, models.py, api.py, cli.py, docs/ RAG corpus)
 appforge/      seed → AppSpec + docs + objectives + reference solutions
 hidden/        reference solutions/tests — NEVER mount into harness or sandbox, NEVER index
-agentos/       harness/ subagents/ controller/ rag/ builder/ sandbox/ registry/ mcp_client/ llm/ events/ naive/ api/ cli.py
+agentos/       harness/ subagents/ controller/ rag/ builder/ sandbox/ registry/ mcp_client/ llm/ events/ naive/ api/ factory_agent.py
 templates/     MCP tool template (server.py.j2)
 docker/        Dockerfiles; docker-compose.yml at root
 config/        models.yaml, harness.yaml, experiments/
-experiments/   grid runner, aggregation, notebooks
-dashboard/     Next.js frontend: launch app/agent, live run, verdict, results, replay (PLAN §17)
-tests/         tests for all of the above
+experiments/   grid runner, aggregation, control.py (Control API launcher)
+dashboard/     Next.js frontend: Factory Control Centre (/), ShopSim Operator (/operator), Replay (/replay)
+tests/         tests for simapp, factorysim, agentos, experiments
 ```
 
 ## Commands
@@ -55,6 +65,9 @@ docker build -f docker/agent.Dockerfile --target harness -t agentos/harness:dev 
 AGENTOS_RUN_DOCKER=1 uv run pytest -m docker  # SimEnv vs compose + sandbox hardening
 AGENTOS_RUN_LLM=1 uv run pytest -m llm        # live model tests
 uv run python -m agentos run --objective shopsim-platinum-maharashtra   # read-only agent run
+.venv/bin/python -m factorysim.cli --port 8090                         # standalone FactorySim API
+.venv/bin/python -m experiments.control --replay-demo --port 8765      # Control API + FactorySim + FORGE
+cd dashboard && npm run dev -- -p 3100                                 # FORGE | Factory Control Centre UI
 ```
 Planned:
 ```bash
