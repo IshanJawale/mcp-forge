@@ -1,7 +1,7 @@
 [project]
 name = "agentos"
 version = "0.1.0"
-description = "AgentOS: small local models that learn unseen applications and build their own MCP tools"
+description = "FORGE (Autonomous Framework for Orchestration, Reasoning, Generation and Execution): small local models that learn unseen applications and build their own MCP tools"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
