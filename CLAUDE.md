@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-AgentOS (AIP-2 project) studies whether **small local models (~0.8B) can learn an unseen application from its docs and build their own MCP tools**. A fake app (SimApp) runs in Docker with an API, docs (the RAG base) and realistic traps. Our from-scratch harness drives the model through research → spec → build → test → repair → execute. The model can start parallel subagents, and a local Decision LLM controls the workflow. A hidden verifier checks the app's database. We compare ~0.8B vs 7–9B, with and without the harness.
+AgentOS (AIP-2 project) studies whether **small local models (~0.8B) can learn an unseen application from its docs and build their own MCP tools**. A fake app (SimApp) runs in Docker with an API, docs (the RAG base) and realistic traps. Our from-scratch harness drives the model through research → spec → build → test → repair → execute. The model can start parallel subagents, and a local Decision LLM controls the workflow. A hidden verifier checks the app's database. We compare ~0.8B vs 4B vs 7–9B, with and without the harness; **Qwen3.5 4B Q3_K_M is the primary model** for development and the demo (PLAN §18.4c).
 
 - **[PLAN.md](PLAN.md)** is the source of truth for architecture, schemas, experiments and roadmap. Read the relevant section first, and update it in the same change when the design moves.
 - **[AGENT.md](AGENT.md)** covers the action schema, lead agent, subagent archetypes, controller and naive baseline. Read it before touching agent behaviour or prompts.
@@ -76,7 +76,7 @@ cd dashboard && npm install && npm run dev
 - `.env` is gitignored. The SimApp API key is a fake task credential. No real API keys are used anywhere in the project.
 
 ## Hard rules
-- **Local models only, zero API spend.** Never add paid or frontier LLM APIs, their SDKs, or API-key configs. `LLMClient` talks only to local OpenAI-compatible servers (llama.cpp; the optional HPC fallback) listed in `config/models.yaml`. Builder = Qwen (~0.8B / 7–9B); decision LLM = Llama 3.2 1B (alt 3B); extension: the local decision model Laya, fine-tuned on our decision points (PLAN §11.4, onnxruntime in-process). Cost is controlled through step/token/GPU-hour budgets.
+- **Local models only, zero API spend.** Never add paid or frontier LLM APIs, their SDKs, or API-key configs. `LLMClient` talks only to local OpenAI-compatible servers (llama.cpp; the optional HPC fallback) listed in `config/models.yaml`. Builder = Qwen3.5 (4B Q3_K_M primary; ~0.8B and 9B for comparison); decision LLM = Llama 3.2 1B (alt 3B); extension: the local decision model Laya, fine-tuned on our decision points (PLAN §11.4, onnxruntime in-process). Cost is controlled through step/token/GPU-hour budgets.
 - **Generated code never runs on the host.** Only in sandbox containers on the session's internal sim network (no internet), started by the Sandbox Broker. The harness never gets Docker access.
 - **Every trial starts from scratch:** fresh app, harness and sandbox containers, with the clean start verified (PLAN §14.1). Carry-over happens only when the experiment config names it.
 - The agent must never access the SimApp DB, admin port, verifier or `hidden/`. Keep it that way in compose files, mounts and RAG indexing.
