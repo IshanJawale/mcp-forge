@@ -205,10 +205,10 @@ export default function IsometricFactory({
         <g>{gridLines}</g>
 
         {/* Line A & Line B Zone Labels */}
-        <text x={iso(1.3, 0.3)[0]} y={iso(1.3, 0.3)[1]} className="iso-zone-label">
+        <text x={iso(1.1, -0.38)[0]} y={iso(1.1, -0.38)[1]} className="iso-zone-label">
           LINE A · PRECISION SMT ({Math.round((snapshot.lines.find((l) => l.id === "LINE-A")?.feed_rate ?? 1) * 100)}% FEED)
         </text>
-        <text x={iso(1.3, 4.55)[0]} y={iso(1.3, 4.55)[1]} className="iso-zone-label">
+        <text x={iso(0.6, 5.15)[0]} y={iso(0.6, 5.15)[1]} className="iso-zone-label">
           LINE B · FLEXIBLE MODULE ({Math.round((snapshot.lines.find((l) => l.id === "LINE-B")?.feed_rate ?? 1) * 100)}% FEED)
         </text>
 

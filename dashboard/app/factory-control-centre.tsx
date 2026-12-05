@@ -130,16 +130,24 @@ export default function FactoryControlCentre() {
     apiJson<FactoryToolsResponse>("/factory/tools").then(setToolsData).catch(() => {});
   }, []);
 
-  // Connect live SSE factory stream
+  // Connect live SSE factory stream + deterministic polling guard if proxy buffers SSE
   useEffect(() => {
     let closed = false;
-    apiJson<FactorySnapshot>("/v1/factory/state")
-      .then((snap) => {
-        if (!closed) setSnapshot(snap);
-      })
-      .catch(() => {
-        if (!closed) setError("Control API offline. Start `uv run python -m experiments.control`.");
-      });
+    let lastEventAt = 0;
+
+    const syncState = () =>
+      apiJson<FactorySnapshot>("/v1/factory/state")
+        .then((snap) => {
+          if (!closed) {
+            setSnapshot(snap);
+            setError("");
+          }
+        })
+        .catch(() => {
+          if (!closed) setError("Control API offline. Start `uv run python -m experiments.control`.");
+        });
+
+    void syncState();
     refreshTools();
 
     const source = new EventSource("/control/v1/factory/stream");
@@ -147,14 +155,23 @@ export default function FactoryControlCentre() {
       if (closed) return;
       try {
         const next: FactorySnapshot = JSON.parse(msg.data);
+        lastEventAt = Date.now();
         setSnapshot(next);
         setError("");
       } catch {
         // ignore keepalives
       }
     };
+
+    const fallbackPoll = setInterval(() => {
+      if (Date.now() - lastEventAt > 1200) {
+        void syncState();
+      }
+    }, 850);
+
     return () => {
       closed = true;
+      clearInterval(fallbackPoll);
       source.close();
     };
   }, [refreshTools]);

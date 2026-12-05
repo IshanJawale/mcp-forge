@@ -1,4 +1,7 @@
-"""FORGE agent pipeline for FactorySim investigation, MCP tool generation, staging validation, and recovery."""
+"""FORGE agent pipeline for FactorySim investigation, MCP tool generation, staging validation, and recovery.
+
+Owner: Soham / Ishan (TEAM.md).
+"""
 
 from __future__ import annotations
 
@@ -268,7 +271,7 @@ def _make_recovery_slots(*, throttle_a: float, throttle_b: float, enable_return:
 
             blocked = client.get("/v1/factory/batches", params={{"status": "blocked"}}).json()["items"]
             target_info = client.get(f"/v1/factory/machines/{{target_id}}").json()
-            headroom = max(0, target_info["max_queue"] - len(target_info["queue"]))
+            headroom = max(0, target_info["max_queue"] - len(target_info["queue"]) - 2)
             rerouted_ids = []
             for batch in blocked[:min(3, headroom)]:
                 if batch["location_type"] in ("conveyor", "queue"):
@@ -279,7 +282,7 @@ def _make_recovery_slots(*, throttle_a: float, throttle_b: float, enable_return:
                     if resp.status_code == 200:
                         rerouted_ids.append(batch["id"])
 
-            client.post("/v1/factory/sim/tick", json={{"steps": 24}}).raise_for_status()
+            client.post("/v1/factory/sim/tick", json={{"steps": 32}}).raise_for_status()
             metrics = client.get("/v1/factory/metrics").json()
             return {{
                 "ok": True,

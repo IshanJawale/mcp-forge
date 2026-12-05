@@ -214,13 +214,13 @@ class FactorySimEngine:
             if stage2 == "M5-PRESS-B":
                 stage3 = "M3-AOI-A" if (j3.divert_b_to_a and j3.return_a_ratio >= 0.5) else "M6-TEST-B"
             else:
-                stage3 = "M6-TEST-B" if j3.divert_a_to_b else "M3-AOI-A"
+                stage3 = "M6-TEST-B" if (j3.divert_a_to_b and (self.machines["M3-AOI-A"].status == "FAILED" or j3.return_b_ratio < 0.5)) else "M3-AOI-A"
             return ["M1-SMT-A", stage2, stage3, "QC-1"]
         stage2 = "M2-REFLOW-A" if j2.divert_b_to_a else "M5-PRESS-B"
         if stage2 == "M2-REFLOW-A":
             stage3 = "M6-TEST-B" if (j3.divert_a_to_b and j3.return_b_ratio >= 0.5) else "M3-AOI-A"
         else:
-            stage3 = "M3-AOI-A" if j3.divert_b_to_a else "M6-TEST-B"
+            stage3 = "M3-AOI-A" if (j3.divert_b_to_a and (self.machines["M6-TEST-B"].status == "FAILED" or j3.return_a_ratio < 0.5)) else "M6-TEST-B"
         return ["M4-SMT-B", stage2, stage3, "QC-1"]
 
     def _spawn_inbound(self) -> None:
@@ -265,9 +265,15 @@ class FactorySimEngine:
     def _next_machine_for_batch(self, batch: Batch) -> str:
         return batch.route[batch.route_index]
 
-    def _can_enter_machine(self, machine_id: str) -> bool:
+    def _can_enter_machine(self, machine_id: str, belt_id: str | None = None) -> bool:
         m = self.machines[machine_id]
-        return m.status != "FAILED" and m.status != "MAINTENANCE" and len(m.queue) < (m.max_queue + 2)
+        if m.status in ("FAILED", "MAINTENANCE"):
+            return False
+        if belt_id in ("C-A1", "C-B1"):
+            return len(m.queue) < m.max_queue
+        if belt_id in ("C-X12", "C-X23"):
+            return len(m.queue) < max(1, m.max_queue - 1)
+        return len(m.queue) < (m.max_queue + 2)
 
     def _advance_conveyors(self) -> None:
         j2 = self.junctions["J2-XOVER-1"]
@@ -380,7 +386,7 @@ class FactorySimEngine:
                             continue
                     elif target_node in self.machines:
                         m = self.machines[target_node]
-                        if self._can_enter_machine(target_node):
+                        if self._can_enter_machine(target_node, belt.id):
                             b.location_type = "queue"
                             b.location_id = target_node
                             b.progress = 0.0
@@ -723,8 +729,12 @@ class FactorySimEngine:
         if total_power_kw > ENERGY_BUDGET_KW or self.recent_overload_ticks > 0 or failed_machines >= 2:
             factory_status: Literal["NORMAL", "DEGRADED", "CRITICAL", "RECOVERED"] = "CRITICAL"
         elif failed_machines > 0:
+            j2 = self.junctions["J2-XOVER-1"]
+            j3 = self.junctions["J3-XOVER-2"]
+            crossover_active = j2.divert_a_to_b or j2.divert_b_to_a or j3.divert_a_to_b or j3.divert_b_to_a
             if (
-                blocked_batches <= 1
+                crossover_active
+                and blocked_batches <= 1
                 and throughput_upm >= max(8.0, 0.70 * self.baseline_throughput_upm)
                 and self.qc.pass_rate_pct >= 95.0
             ):
