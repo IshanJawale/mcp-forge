@@ -14,7 +14,7 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 
 | Who | Next up | Why it's first |
 |---|---|---|
-| Ishan | I4 → I6 → I7 → I9 (the real Workbench) | M2 (week 6) needs a tool built, tested and repaired in the sandbox |
+| Ishan | I6 → I7 → I9 (the real Workbench) | M2 (week 6) needs a tool built, tested and repaired in the sandbox |
 | Soham | S3–S6: full action union + grammars, agent loop, context manager, guards | the real harness for M1; builds against the fakes |
 | Soham | `check_slot` + `Registry` interfaces (S13, S14) | contract due by week 3 |
 | Both | Decide the open questions on PR #10 (FactorySim) | blocks the demo-app plan |
@@ -56,12 +56,12 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | I1 | `SimEnv` wrapper + sandbox base image | ✅ | PR #5. Clean-start check, GET-only probe, injected verifier; hardened sandbox image. Fixed: health checks moved the sim clock |
 | I2 | Docs RAG: BM25 + bge-small + RRF | ✅ | PR #7. `HybridDocs`; 12/12 agent queries hit the right page; vector cache (47 s → 0.2 s); CLI default |
 | I3 | Corrections memory: evidence check, priority retrieval, per-version store | ✅ | PR #13. Grounded, deterministic check (PLAN §12.2); per-version store; export/load for carry-over. Harness: wrap the bus sink in `EvidenceLog`, pass `evidence=log.get` |
-| I4 | Tool template `server.py.j2` + slot rendering + per-slot re-check | ⏳ | uses `MCPServer` (MCP SDK 2.x) |
+| I4 | Tool template `server.py.j2` + slot rendering + per-slot re-check | ✅ | PR #14. Error envelope, signature from `input_schema`, slot-level findings; verified under MCP SDK 2.3.0 in the sandbox (PLAN §13.3) |
 | I6 | Sandbox Broker + MCP client (streamable HTTP) | ⏳ | harness gets no Docker access |
 | I7 | Tests-as-data runner + built-in tests + failure normalisation | ⏳ | |
 | I9 | Repair mechanics: frozen tests/spec, slot patching, version bumps | ⏳ | `ToolLedger` already enforces the rules (PR #2) |
 | I10 | Prompts: `builder`, `test_writer`, `debugger` | ⏳ | tuned with live runs on the laptop |
-| I11 | Hidden reference tool set ("tool validity") | ⏳ | |
+| I11 | Hidden reference tool set ("tool validity") | 🟡 | started: `hidden/shopsim/tools/` has `count_customers` (PR #14) |
 | I12 | AppForge: generated apps, docs, objectives, solvability check | ⏳ | 3 weeks; dev/test seeds kept apart |
 | I13 | Experiment runner: grid, budgets, laptop scheduling, aggregation | ⏳ | |
 | I14 | Env Manager: per-session networks, fresh containers per trial, leak check | ⏳ | contract (`EnvManager` + fake) due by week 5 |
