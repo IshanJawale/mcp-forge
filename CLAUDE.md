@@ -49,6 +49,7 @@ docker compose --profile inference up -d      # CPU llama.cpp (any machine): llm
 docker compose -f docker-compose.yml -f docker-compose.gpu.yml --env-file config/gpu-small.env --profile inference up -d  # GPU, Ishan's laptop (gpu-large.env for 9B)
 uv run python -m experiments.bench_serving    # tokens/s + VRAM of the running builder
 uv run python -m experiments.record --model builder-small   # recording session → tests/fixtures/llm/ (GPU laptop)
+uv run python -m experiments.run --grid smoke --size small  # experiment grid (one model size per batch; --dry-run, --aggregate-only)
 docker build -f docker/sandbox.Dockerfile -t agentos/sandbox:dev .
 docker build -f docker/agent.Dockerfile --target harness -t agentos/harness:dev .   # + --target broker -t agentos/broker:dev
 AGENTOS_RUN_DOCKER=1 uv run pytest -m docker  # SimEnv vs compose + sandbox hardening
@@ -63,7 +64,6 @@ make reset                                     # fresh app state + empty registr
 uv run agentos run --app shopsim@v1 --seed 42 --objective shopsim-refund-delayed --config FSD-S
 uv run agentos generate --seed 1337 --level L3 # AppForge
 uv run agentos replay <session_id>
-uv run python -m experiments.run --grid headline --split dev
 cd dashboard && npm install && npm run dev
 ```
 

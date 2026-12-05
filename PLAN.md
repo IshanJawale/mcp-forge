@@ -949,6 +949,28 @@ Every config runs only on local models. There is no frontier upper bound; the 7�
 - An ablation table showing how much each harness feature adds.
 - Failure taxonomy: categorise failed runs by trap and phase, and pick qualitative case studies.
 
+### 18.4b Runner, as built (TEAM I13)
+- **Configs and grids:**
+  - `config/experiments/configs.yaml` defines the 8 configs (model key, size, harness, subagents, controller).
+  - A grid file (`smoke.yaml`, `headline.yaml`) names configs, objectives, trials, seed, app version, budgets and `parallel_small`.
+  - `experiments/grid.py` holds the contract: `HarnessConfig`, `GridSpec`, `Trial` (with a stable `run_seed`), `TrialResult` (`PASS` / `FAIL` / `ERROR`, where `ERROR` means infrastructure, not the agent), and the `Executor` protocol.
+- **`python -m experiments.run --grid G --size small|large`:**
+  - Runs **one model size per batch**: only one builder fits the GPU at a time. A real run of a mixed-size grid refuses to start without `--size`.
+  - Small trials run `parallel_small` at a time; large ones run one at a time.
+  - Writes one JSON per trial, atomically, to `data/experiments/<grid>/trials/`.
+  - Resumable; `--retry-errors` reruns only infrastructure errors. An executor exception never stops the batch.
+  - `--aggregate-only` combines batches without executing anything.
+- **`DockerExecutor`** runs each trial in a fresh environment: launch app (seed, version) → launch agent → before snapshot → `run_objective` → after snapshot → hidden verifier → teardown, with leftovers making the trial `ERROR`. Events go to `data/experiments/<grid>/events/<trial>/`.
+- **`aggregate.py`:**
+  - success rate per config and per level, with `ERROR` trials excluded and counted separately;
+  - mean partial score;
+  - 95% bootstrap CI (seeded, 2000 resamples);
+  - exact McNemar between paired configs;
+  - `summary.md` / `summary.json`.
+- **Status:**
+  - The CLI harness wires only `model` for now; `harness`, `subagents` and `controller` take effect when the full harness lands (S3–S9).
+  - Verified so far: a dry run of the full headline grid with `FakeExecutor`, and one real N-S trial (PASS).
+
 ### 18.5 Compute estimate (to refine in week 1)
 About 46 tasks × 8 configs × 3 trials ≈ 1,100 runs, plus ablations. Everything runs on the laptop (§15.1). 0.8B runs are cheap and run 2–3 in parallel. 7–9B runs are sequential: at an estimated ≈10 min each (measure in week 3), ≈550 large runs are ≈90 h of overnight batches. Run curated tasks and dev seeds first, then cut the grid if time runs short (headline configs: N-S, F-S, FSD-S, N-L, FSD-L).
 

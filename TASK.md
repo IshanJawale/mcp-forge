@@ -63,7 +63,7 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | I10 | Prompts: `builder`, `test_writer`, `debugger` | ⏳ | tuned with live runs on the laptop |
 | I11 | Hidden reference tool set ("tool validity") | 🟡 | started: `hidden/shopsim/tools/` has `count_customers` (PR #14) |
 | I12 | AppForge: generated apps, docs, objectives, solvability check | ⏳ | 3 weeks; dev/test seeds kept apart |
-| I13 | Experiment runner: grid, budgets, laptop scheduling, aggregation | ⏳ | |
+| I13 | Experiment runner: grid, budgets, laptop scheduling, aggregation | ✅ | PR #20. One size per batch (guarded), resumable atomic per-trial JSON, `--aggregate-only`, bootstrap CI + McNemar; real N-S trial PASS. Harness flags take effect with S3–S9 |
 | I14 | Env Manager: per-session networks, fresh containers per trial, leak check | ✅ | PR #18: contract + `FakeEnvManager` + app environment. PR #19: agent environment (internal agent network + LLMs, broker container with the only Docker socket + HTTP API, isolated harness), `run_objective`; 0.8B solves an L1 objective inside the isolated harness |
 | I15 | GPU model serving (CUDA llama.cpp, small/large profiles, 9B checkpoint) | ✅ | PR #8, #12. Small 257 tok/s, 3.1 GB; large 58 tok/s, 5.7 GB. VM crash fixed with `--load-mode none` (PLAN §15.1) |
 | I16 | Live runs + recordings for both tracks | 🟡 | PR #8, #12. Recorder + replay ✅; 0.8B and 9B recordings ✅ (each: 1 pass, 2 budget-exhausted; 9B replies bit-identical across sessions). Ongoing: milestone live checks |

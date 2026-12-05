@@ -1,0 +1,9 @@
+# Smallest real grid: the read-only L1/L2 answer objectives on both builder sizes.
+name: smoke
+configs: [N-S, N-L]
+objectives: [shopsim-platinum-maharashtra, shopsim-late-pune-march, shopsim-courier-delays]
+trials: 2
+seed: 42
+app_version: v1
+budgets: {steps: 40}
+parallel_small: 2
