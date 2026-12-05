@@ -25,7 +25,9 @@ def build_app(data_dir: Path, *, replay_demo: bool = False, fixtures: Path = FIX
     if replay_demo:
         manager = FakeEnvManager()
         entries = json.loads((fixtures / "manifest.json").read_text(encoding="utf-8"))
-        recordings = {entry["objective"]: entry for entry in entries if entry["model"] == "builder-small"}
+        # the demo replays the primary 4B recording when there is one, else the 0.8B one
+        recordings = {entry["objective"]: entry for model in ("builder-small", "builder-medium")
+                      for entry in entries if entry["model"] == model}
 
         async def replay(request, session_id, emit):
             entry = recordings.get(request.objective_id)

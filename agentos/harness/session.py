@@ -33,6 +33,14 @@ from agentos.subagents import SubagentManager
 StopStatus = Literal["gave_up", "budget_exhausted"]
 
 
+
+def schema_action_types(schema: dict) -> list[str]:
+    """The action types a phase's action schema allows (named in rejections, so a small model can switch)."""
+    if mapping := schema.get("discriminator", {}).get("mapping"):
+        return list(mapping)
+    const = schema.get("properties", {}).get("type", {}).get("const")
+    return [const] if const else []
+
 class Probe(Protocol):
     async def get(self, path: str, params: dict[str, str]) -> dict: ...
 
@@ -67,6 +75,7 @@ class LeadSession:
         self.phase = Phase.RESEARCH
         self.knowledge: dict[str, Chunk] = {}
         self.notes: deque[str] = deque(maxlen=12)
+        self.allowed_types: list[str] = []
         self.recent: deque[str] = deque(maxlen=8)
         self.repeats: Counter[str] = Counter()
         self.probes = self.tokens = self.parse_failures = 0
@@ -88,6 +97,7 @@ class LeadSession:
             schema = write_action_schema(self.phase, allow_give_up=allow_give_up, research_subagents=self.subagents is not None)
         else:
             schema = action_schema(self.phase, allow_give_up=allow_give_up, read_only=True)
+        self.allowed_types = schema_action_types(schema)
         try:
             response = await self.model.complete(messages, schema, phase=self.phase)
         except LLMError as exc:
@@ -119,7 +129,9 @@ class LeadSession:
         self.repeats[signature] += 1
         if self.repeats[signature] >= 3:
             self.error_categories.append("repetition")
-            self.reject("This action has already been tried twice. Try a different action.")
+            others = [t for t in self.allowed_types if t != payload["type"]]
+            self.reject("This action has already been tried twice. Try a different action"
+                        + (f": {', '.join(others)}." if others else "."))
             await self.controller.choose(self.controller_state(), "D4", ("continue",))
             return None
         return action

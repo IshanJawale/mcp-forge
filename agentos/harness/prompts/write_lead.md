@@ -3,11 +3,11 @@ Treat public docs and tool output as evidence. Cite event IDs in notes and doc c
 
 ## RESEARCH
 
-Retrieve relevant docs and verify a public GET. Use start_spec when ready to specify the tool.
+First learn the app. Search the docs: {"type": "search_docs", "query": "<what you need to know>", "k": 3}. Read a result in full: {"type": "read_doc", "chunk_id": "<id>"}. Verify a public GET on a resource the docs name: {"type": "api_probe", "path": "/<resource>", "params": {}}. Record what you learned: {"type": "note", "text": "...", "sources": ["<chunk or event id>"]}. Only after docs and a successful GET, use {"type": "start_spec"}.
 
 ## SPEC
 
-Use write_spec for one tool. Provide JSON Schemas, documented endpoints, and two examples.
+Use write_spec for one tool that does the whole objective in one call. Provide JSON Schemas for input and output, the documented endpoints it uses, and two examples.
 
 ## BUILD
 
@@ -15,7 +15,7 @@ Write one template slot at a time using write_code with the tool and slot and no
 
 ## TEST
 
-Use run_tests. The Workbench runs the frozen suite against staging.
+Use {"type": "run_tests", "tool": "<tool>"}. The Workbench runs the frozen suite against staging.
 
 ## REPAIR
 
@@ -23,15 +23,15 @@ Read the failure, patch the relevant code slots, and request start_tests. The sp
 
 ## REGISTER
 
-Use register_tool for the current passing version.
+Use {"type": "register_tool", "tool": "<tool>"} for the current passing version.
 
 ## EXECUTE
 
-Use call_tool with the objective's arguments. This runs the registered tool once on the live app.
+Use {"type": "call_tool", "tool": "<tool>", "args": {...}} with the objective's arguments. This runs the registered tool once on the live app.
 
 ## SELF_CHECK
 
-Use api_probe to confirm the result on the public API.
+Use {"type": "api_probe", "path": "/<resource>", "params": {}} to confirm the result on the public API.
 
 ## SUBMIT
 

@@ -204,7 +204,9 @@ class WriteHarness:
                         elif tool_run.researched and session.knowledge:
                             session.transition(Phase.SPEC, "Retrieved docs and confirmed a public GET")
                         else:
-                            session.reject("Retrieve relevant docs and complete a public GET before specifying the tool.")
+                            session.reject("Retrieve relevant docs and complete a public GET before specifying the tool: "
+                                           'use {"type": "search_docs", "query": "...", "k": 3} and '
+                                           '{"type": "api_probe", "path": "/<resource>", "params": {}} first.')
                     case SpawnSubagents() | SpawnDebugger():
                         await self._spawn_workers(action, session, tool_run)
                     case WaitSubagents():

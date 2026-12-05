@@ -11,6 +11,7 @@ rewrites only `base_url` and writes the result to a writable path (the image roo
 from __future__ import annotations
 
 import argparse
+import re
 from pathlib import Path
 from typing import Any
 
@@ -20,9 +21,12 @@ PORT = 8080  # llama-server's port inside its container (compose maps the decide
 
 
 def containerize(config: dict[str, Any], port: int = PORT) -> dict[str, Any]:
+    """Keep the models served on the agent network (`model` is a llama.cpp alias such as llm-builder); host-only
+    entries (e.g. an Ollama tag like `name:tag`) are unreachable from the harness and are left out."""
     out = {**config, "models": {}}
     for key, model in config["models"].items():
-        out["models"][key] = {**model, "base_url": f"http://{model['model']}:{port}/v1"}
+        if re.fullmatch(r"[a-z0-9][a-z0-9-]*", str(model["model"])):
+            out["models"][key] = {**model, "base_url": f"http://{model['model']}:{port}/v1"}
     return out
 
 
