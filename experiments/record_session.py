@@ -36,7 +36,7 @@ def line(event: Event) -> str:
     return f"[{event.seq:>4}] {event.type} {event.phase or ''} {json.dumps(detail, default=str)[:160]}"
 
 
-async def record(objective: str, config_name: str, data_dir: Path, keep: bool) -> dict:
+async def record(objective: str, config_name: str, data_dir: Path, keep: bool, budgets: dict[str, int]) -> dict:
     app_name, entry = find_objective(objective)
     config = load_configs()[config_name]
     control = build_app(data_dir)
@@ -47,7 +47,7 @@ async def record(objective: str, config_name: str, data_dir: Path, keep: bool) -
         env_id = env["env_id"]
         try:
             agent = (await client.post(f"/environments/{env_id}/agent",
-                                       json={"model": config.model, "config": config_name})).json()
+                                       json={"model": config.model, "config": config_name, "budgets": budgets})).json()
             print(f"agent: {agent['state']} {agent.get('error') or ''}", flush=True)
             session = (await client.post("/sessions", json={"env_id": env_id, "objective_id": objective})).json()
             sid = session["session_id"]
@@ -101,10 +101,13 @@ def main() -> None:
     ap.add_argument("--config", default="FSD-M")
     ap.add_argument("--data-dir", type=Path, default=ROOT / "data" / "recordings")
     ap.add_argument("--keep", action="store_true", help="keep the environment for inspection")
+    ap.add_argument("--tokens", type=int, default=40000, help="generated-token budget (lead + subagents)")
+    ap.add_argument("--steps", type=int, default=80, help="lead step budget")
     ap.add_argument("--no-save", action="store_true", help="don't write the fixture or manifest")
     ap.add_argument("--save-failed", action="store_true", help="also save a run the verifier failed")
     args = ap.parse_args()
-    run = asyncio.run(record(args.objective, args.config, args.data_dir, args.keep))
+    run = asyncio.run(record(args.objective, args.config, args.data_dir, args.keep,
+                             {"tokens": args.tokens, "steps": args.steps}))
     verdict = (run["result"] or {}).get("verifier") or {}
     if not args.no_save and (verdict.get("success") or args.save_failed):  # the demo replays passing runs
         save(args.objective, args.config, run)
