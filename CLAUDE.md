@@ -15,7 +15,7 @@ AgentOS (AIP-2 project) studies whether **small local models (~0.8B) can learn a
 
 ## Status
 - **Built:** `simapp/` (ShopSim app, admin API, CLI, verifier utils, 32-page docs, 8 objectives), `hidden/shopsim/` (verifiers, reference client + solutions, doc drift list), `tests/simapp/`, `docker/simapp.Dockerfile`, `docker-compose.yml` (SimApp + `inference` profile).
-- **Built in `agentos/`:** contracts + fakes (`schemas/tools.py`, `builder/`, `rag/`), `rag/hybrid.py` HybridDocs (BM25 + bge-small + RRF, the real docs index; `--docs hybrid` is the CLI default), `env/` SimEnv (reset, snapshot, version, GET probe, clean-start check, injected verifier) + Env Manager (`manager.py` contract, `FakeEnvManager`, `DockerEnvManager` per-session app environments), `rag/corrections.py` (evidence-checked corrections), `builder/template.py` + `templates/server.py.j2` (tool template, per-slot re-check), `sandbox/` Sandbox Broker + `mcp_client/` (generated tools run hardened on `agentos_sim`, reached over MCP), `builder/runner.py` (tests-as-data runner + built-in tests), `builder/sandboxed.py` SandboxWorkbench (the real Workbench: repair limit, attempt history, per-version provenance), `docker/sandbox.Dockerfile` (locked deps), and Soham's `llm/`, `events/`, `schemas/actions.py`, read-only harness.
+- **Built in `agentos/`:** contracts + fakes (`schemas/tools.py`, `builder/`, `rag/`), `rag/hybrid.py` HybridDocs (BM25 + bge-small + RRF, the real docs index; `--docs hybrid` is the CLI default), `env/` SimEnv (reset, snapshot, version, GET probe, clean-start check, injected verifier) + Env Manager (`manager.py` contract, `FakeEnvManager`, `DockerEnvManager`: per-session app + agent environments, `run_objective`), `sandbox/service.py` broker HTTP API + `RemoteBroker`, `docker/agent.Dockerfile` (harness + broker images), `rag/corrections.py` (evidence-checked corrections), `builder/template.py` + `templates/server.py.j2` (tool template, per-slot re-check), `sandbox/` Sandbox Broker + `mcp_client/` (generated tools run hardened on `agentos_sim`, reached over MCP), `builder/runner.py` (tests-as-data runner + built-in tests), `builder/sandboxed.py` SandboxWorkbench (the real Workbench: repair limit, attempt history, per-version provenance), `docker/sandbox.Dockerfile` (locked deps), and Soham's `llm/`, `events/`, `schemas/actions.py`, read-only harness.
 - **Planned:** the rest of `agentos/`, `appforge/`, `templates/`, `config/`, `experiments/`, `dashboard/`.
 - See `simapp/README.md` before changing ShopSim. Never "fix" the intentional doc drift.
 
@@ -50,6 +50,7 @@ docker compose -f docker-compose.yml -f docker-compose.gpu.yml --env-file config
 uv run python -m experiments.bench_serving    # tokens/s + VRAM of the running builder
 uv run python -m experiments.record --model builder-small   # recording session → tests/fixtures/llm/ (GPU laptop)
 docker build -f docker/sandbox.Dockerfile -t agentos/sandbox:dev .
+docker build -f docker/agent.Dockerfile --target harness -t agentos/harness:dev .   # + --target broker -t agentos/broker:dev
 AGENTOS_RUN_DOCKER=1 uv run pytest -m docker  # SimEnv vs compose + sandbox hardening
 AGENTOS_RUN_LLM=1 uv run pytest -m llm        # live model tests
 uv run python -m agentos run --objective shopsim-platinum-maharashtra   # read-only agent run

@@ -778,7 +778,27 @@ Session lifecycle: `CREATED → APP_READY → AGENT_READY → RUNNING → SUBMIT
   - from the sim network, both public APIs are reachable; the admin API (by alias or by port 9000) and the internet are not;
   - two sessions can't reach each other;
   - the known-good tool returns 13 through the session's own broker.
-- **Part 2 (to do):** the harness image without `hidden/`, `launch_agent`, the `agent_<sid>` network with the LLM servers, and the broker's HTTP API for the harness. `agent_<sid>` must also be `--internal`: Docker Desktop's `host.docker.internal` can reach host-localhost ports, and the admin ports are published there for the control plane.
+**As built, part 2** (TEAM I14), from `launch_agent`:
+- **Networks:** an internal `agentos_agent_<id>` network. Internal is required: Docker Desktop's `host.docker.internal` can reach host-localhost ports, and the admin ports are published there for the control plane. The running LLM servers join it as `llm-builder` / `llm-decider` and are disconnected again at teardown.
+- **`agentos-<id>-broker`** (image `agentos/broker:dev`): the control plane.
+  - It is the only container with the Docker socket, so it runs as root, plus read-only, `cap-drop ALL` and no-new-privileges.
+  - It sits on ctrl (staging resets) and on agent, where it serves `agentos/sandbox/service.py`: start/stop tool, reset staging, change counts, tool teardown, all for its own session only.
+  - Its teardown and leak check touch **tool containers only** (`label=agentos.tool`), never the app, the harness or the broker itself.
+- **`agentos-<id>-harness`** (image `agentos/harness:dev`): sits on agent + sim.
+  - Hardening: read-only, `cap-drop ALL`, uid 10001, tmpfs `/work`, memory, CPU and pids limits.
+  - It has **no Docker socket, no Docker CLI, no `hidden/`**. It builds tools only through `RemoteBroker` (`AGENTOS_BROKER_URL`).
+  - `agentos.env.container_models` rewrites only the `base_url`s of `config/models.yaml` to the network aliases.
+- **`run_objective(env_id, objective)`** runs the harness CLI inside the container against `simapp-live:8000` and copies the event log to `data/runs/<env_id>/`. The Control API (S11) wraps it for "Run objective".
+- **Images** (`docker/agent.Dockerfile`, targets `harness` / `broker`):
+  - same pinned Python base as the sandbox; dependencies from `uv.lock`;
+  - the bge-small model and the docs vector cache are baked in, so retrieval works offline;
+  - Docker CLI 28.0.4 is pinned by sha256;
+  - `.dockerignore` keeps `hidden/`, `tests/`, `data/` and `.env` out.
+- **Verified:**
+  - *Docker tests:* from inside the harness, `simapp-live` / `simapp-staging` :8000, `broker:8090` and `llm-builder:8080` are reachable. The admin API (alias or :9000), the internet and the host's published admin port are not. Also: uid 10001, read-only root, no socket, no Docker CLI, no `hidden/`.
+  - *Tools from the harness:* the harness starts the known-good tool through the broker API and gets 13; the broker's teardown leaves the environment running.
+  - *LLM test:* the 0.8B model solves `shopsim-platinum-maharashtra` end to end inside the isolated harness.
+- **Follow-up:** the image copies all of `simapp/`. The harness imports `simapp.config`, plus `simapp.state` / `simapp.verifier` through `agentos/env/simenv.py`. Trim it to config + docs + objectives once SimEnv's control-plane imports are split out.
 
 ### 17.3 Frontend architecture
 

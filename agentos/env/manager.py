@@ -12,7 +12,9 @@ session states in between (RUNNING … VERIFIED) are set by the Control API thro
 Per environment `<id>` (Docker implementation):
     networks   agentos_sim_<id> (internal: the agent's only view of the app, public :8000 only)
                agentos_ctrl_<id> (control plane: admin :9000 via the *-admin aliases)
-    containers agentos-<id>-simapp-live, agentos-<id>-simapp-staging (+ harness and tool sandboxes)
+               agentos_agent_<id> (internal: harness ↔ broker API and the shared LLM servers)
+    containers agentos-<id>-simapp-live, agentos-<id>-simapp-staging, agentos-<id>-broker (control
+               plane, holds the Docker socket), agentos-<id>-harness (no Docker), tool sandboxes
 Everything carries the label `agentos.session=<id>`; teardown removes all of it (leak check).
 """
 
@@ -23,7 +25,7 @@ from typing import Literal, Protocol, runtime_checkable
 from pydantic import BaseModel, Field
 
 EnvState = Literal["CREATED", "APP_READY", "AGENT_READY", "RUNNING", "SUBMITTED", "VERIFIED", "TORN_DOWN", "ERROR"]
-ContainerRole = Literal["simapp-live", "simapp-staging", "harness", "sandbox", "relay"]
+ContainerRole = Literal["simapp-live", "simapp-staging", "harness", "broker", "sandbox", "relay"]
 APP_VERSIONS = ("v1", "v2")
 
 

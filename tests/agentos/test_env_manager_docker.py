@@ -8,6 +8,7 @@ each other, the broker works on the session network, and teardown leaves nothing
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -41,6 +42,7 @@ class FakeDocker:
         self.fail_on = fail_on  # any command whose text contains this fails with a long stderr
         self.containers: dict[str, str] = {}  # name -> agentos.role label
         self.networks: set[str] = set()
+        self.external = {"aip2-project-llm-builder-1"}  # running containers not owned by the session
 
     async def __call__(self, args: list[str], timeout: float = 60.0) -> tuple[int, str, str]:
         self.calls.append(list(args))
@@ -59,8 +61,12 @@ class FakeDocker:
             return 0, f"cid-{name}\n", ""
         if cmd == "inspect":
             name = args[-1]
+            if name in self.external:
+                return 0, "true\n", ""
             if name not in self.containers:
                 return 1, "", "No such object"
+            if args[2] == "{{.State.Running}}":
+                return 0, "true\n", ""
             return 0, f"true|{self.health.get(name, 'healthy')}\n", ""
         if cmd == "logs":
             return 0, "".join(f"line{i}\n" for i in range(1, 8)), ""
@@ -77,6 +83,10 @@ class FakeDocker:
                 self.containers.pop(name, None)
             return 0, "", ""
         if cmd == "network":
+            if args[1] == "inspect":
+                return 0, "aip2-project-llm-builder-1 " if args[-1].startswith("agentos_agent_") else "", ""
+            if args[1] == "disconnect":
+                return 0, "", ""
             if args[1] == "rm":
                 self.networks.difference_update(args[2:])
                 return 0, "", ""
@@ -217,13 +227,44 @@ def test_bad_transition_and_unknown_env():
     assert unknown_mark.value.code == "unknown_env"
 
 
-def test_launch_agent_is_not_yet_available():
+def test_launch_agent_isolates_the_harness_and_gives_docker_only_to_the_broker():
     d = FakeDocker()
     mgr = manager(d)
     run(mgr.launch_app(AppRequest()))
+    status = run(mgr.launch_agent(ENV_ID, AgentRequest(model="builder-small")))
+    assert status.state == "AGENT_READY" and status.agent and status.agent.model == "builder-small"
+    agent_net = f"agentos_agent_{ENV_ID}"
+    assert ["network", "create", "--internal", "--label", f"agentos.session={ENV_ID}", agent_net] in d.calls
+    harness = next(c for c in d.ran("run") if "agentos.role=harness" in c)
+    broker = next(c for c in d.ran("run") if "agentos.role=broker" in c)
+    h = " ".join(harness)
+    for flag in ("--read-only", "--cap-drop ALL", "--security-opt no-new-privileges", "--user 10001:10001",
+                 f"--network {agent_net}"):
+        assert flag in h, flag
+    assert "docker.sock" not in h and "-p" not in harness and "SIMAPP_ADMIN_TOKEN" not in h
+    assert "docker.sock" in " ".join(broker) and f"--network agentos_ctrl_{ENV_ID}" in " ".join(broker)
+    connects = d.ran("network", "connect")
+    assert ["network", "connect", "--alias", "harness", f"agentos_sim_{ENV_ID}", f"agentos-{ENV_ID}-harness"] in connects
+    assert ["network", "connect", "--alias", "broker", agent_net, f"agentos-{ENV_ID}-broker"] in connects
+    assert ["network", "connect", "--alias", "llm-builder", agent_net, "aip2-project-llm-builder-1"] in connects
+    assert not any("llm-decider" in c for c in connects)  # not running: not connected
+    # the harness never joins ctrl, the broker never joins sim
+    assert not any(c[-1].endswith("-harness") and "ctrl" in c[-2] for c in connects)
+    assert not any(c[-1].endswith("-broker") and "sim" in c[-2] for c in connects)
     with pytest.raises(EnvError) as e:
         run(mgr.launch_agent(ENV_ID, AgentRequest()))
-    assert e.value.code == "not_available"
+    assert e.value.code == "bad_state"
+
+
+def test_teardown_disconnects_shared_llm_servers_before_removing_networks():
+    d = FakeDocker()
+    mgr = manager(d)
+    run(mgr.launch_app(AppRequest()))
+    run(mgr.launch_agent(ENV_ID, AgentRequest()))
+    assert run(mgr.teardown(ENV_ID)) == []
+    disconnect = d.calls.index(["network", "disconnect", "-f", f"agentos_agent_{ENV_ID}", "aip2-project-llm-builder-1"])
+    removal = next(i for i, c in enumerate(d.calls) if c[:2] == ["network", "rm"])
+    assert disconnect < removal and "aip2-project-llm-builder-1" not in str(d.ran("rm"))
 
 
 def test_teardown_removes_everything_and_is_repeatable():
@@ -404,3 +445,120 @@ def test_broker_on_the_session_network_serves_the_known_good_tool():
 
     result = run(flow())
     assert result.ok and result.data == {"count": 13}
+
+
+# ---------------------------------------------------------------------- agent environment (I14 part 2)
+HARNESS_PROBE = """
+import json, os, socket
+def t(h, p):
+    try:
+        socket.create_connection((h, p), 2).close()
+        return "yes"
+    except OSError:
+        return "no"
+targets = [("simapp-live", 8000), ("simapp-staging", 8000), ("broker", 8090), ("simapp-live-admin", 9000),
+           ("simapp-staging-admin", 9000), ("simapp-live", 9000), ("1.1.1.1", 53), ("host.docker.internal", ADMIN),
+           ("llm-builder", 8080)]
+try:
+    open("/app/x", "w"); ro = False
+except OSError:
+    ro = True
+print(json.dumps({"net": {f"{h}:{p}": t(h, p) for h, p in targets}, "uid": os.getuid(), "read_only": ro,
+                  "socket": os.path.exists("/var/run/docker.sock"), "hidden": os.path.exists("/app/hidden"),
+                  "docker_cli": any(os.path.exists(os.path.join(d, "docker")) for d in os.environ["PATH"].split(":"))}))
+"""
+
+BROKER_FROM_HARNESS = """
+import asyncio, json, os
+from agentos.mcp_client import call_tool
+from agentos.sandbox import RemoteBroker, ToolBundle
+bundle = ToolBundle.model_validate_json(os.environ["BUNDLE"])
+async def main():
+    broker = RemoteBroker(os.environ["AGENTOS_BROKER_URL"])
+    handle = await broker.start_tool(os.environ["AGENTOS_SESSION"], bundle)
+    result = await call_tool(handle.url, bundle.spec, {"tier": "PLATINUM", "state": "MH"})
+    print(json.dumps({"ok": result.ok, "data": result.data, "left": await broker.teardown("ignored")}))
+asyncio.run(main())
+"""
+
+
+def ensure_agent_images() -> None:
+    for target in ("harness", "broker"):
+        if sh("image", "inspect", f"agentos/{target}:dev").returncode != 0:
+            subprocess.run(["docker", "build", "-f", "docker/agent.Dockerfile", "--target", target,
+                            "-t", f"agentos/{target}:dev", "."], cwd=ROOT, check=True, timeout=1800)
+
+
+@pytest.fixture
+def agent_env():
+    """A launched app + agent environment. One event loop for the whole test: the manager's SimEnv
+    HTTP clients belong to the loop that opened them (as in the Control API, which runs one loop)."""
+    ensure_simapp_image()
+    ensure_agent_images()
+    loop = asyncio.new_event_loop()
+    mgr = DockerEnvManager()
+    status = loop.run_until_complete(mgr.launch_app(AppRequest()))
+    try:
+        assert status.state == "APP_READY", status.error
+        agent = loop.run_until_complete(mgr.launch_agent(status.env_id, AgentRequest()))
+        assert agent.state == "AGENT_READY", agent.error
+        yield mgr, agent, loop.run_until_complete
+    finally:
+        assert loop.run_until_complete(mgr.teardown(status.env_id)) == []
+        loop.close()
+        assert leftovers_for(status.env_id) == ""
+
+
+@pytest.mark.docker
+@docker_only
+def test_harness_reaches_only_the_public_apis_the_broker_and_the_llms(agent_env):
+    mgr, status, arun = agent_env
+    admin_port = mgr.simenv(status.env_id, "live")._admin.base_url.port  # published on the host's 127.0.0.1
+    out = sh("exec", f"agentos-{status.env_id}-harness", "python", "-c", HARNESS_PROBE.replace("ADMIN", str(admin_port)))
+    assert out.returncode == 0, out.stderr
+    got = json.loads(out.stdout)
+    llm_running = sh("inspect", "-f", "{{.State.Running}}", "aip2-project-llm-builder-1").stdout.strip() == "true"
+    assert got["net"] == {"simapp-live:8000": "yes", "simapp-staging:8000": "yes", "broker:8090": "yes",
+                          "simapp-live-admin:9000": "no", "simapp-staging-admin:9000": "no", "simapp-live:9000": "no",
+                          "1.1.1.1:53": "no", f"host.docker.internal:{admin_port}": "no",
+                          "llm-builder:8080": "yes" if llm_running else "no"}
+    assert got["uid"] == 10001 and got["read_only"] and not got["socket"] and not got["hidden"] and not got["docker_cli"]
+
+
+@pytest.mark.docker
+@docker_only
+def test_harness_builds_tools_only_through_the_broker_api(agent_env):
+    mgr, status, arun = agent_env
+    spec, slots = KNOWN_GOOD["count_customers"]
+    bundle = ToolBundle(spec=spec, slots=slots).model_dump_json()
+    out = sh("exec", "-e", f"BUNDLE={bundle}", f"agentos-{status.env_id}-harness", "python", "-c", BROKER_FROM_HARNESS)
+    assert out.returncode == 0, out.stderr
+    got = json.loads(out.stdout.strip().splitlines()[-1])
+    assert got == {"ok": True, "data": {"count": 13}, "left": []}
+    after = arun(mgr.status(status.env_id))  # the broker's teardown removed tools only
+    assert {c.role for c in after.containers if c.running} == {"simapp-live", "simapp-staging", "broker", "harness"}
+
+
+@pytest.mark.llm
+@pytest.mark.docker
+@pytest.mark.skipif(os.getenv("AGENTOS_RUN_LLM") != "1", reason="set AGENTOS_RUN_LLM=1 (needs the GPU model servers)")
+@docker_only
+def test_objective_runs_end_to_end_inside_the_isolated_harness(agent_env, tmp_path):
+    mgr, status, arun = agent_env
+    mgr._results_dir = tmp_path
+    result = arun(mgr.run_objective(status.env_id, "shopsim-platinum-maharashtra", model="builder-small"))
+    assert result.status == "submitted", result.error
+    assert result.answer == 13 or result.answer == {"count": 13} or "13" in json.dumps(result.answer)
+    assert result.events_path and os.path.getsize(result.events_path) > 0
+    assert arun(mgr.status(status.env_id)).state == "SUBMITTED"
+
+
+def test_teardown_removes_containers_even_if_closing_a_client_fails():
+    class BrokenSim(StubSim):
+        async def aclose(self) -> None:
+            raise RuntimeError("Event loop is closed")
+
+    d = FakeDocker()
+    mgr = manager(d, sim=BrokenSim())
+    run(mgr.launch_app(AppRequest()))
+    assert run(mgr.teardown(ENV_ID)) == [] and d.empty()
