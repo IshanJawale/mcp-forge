@@ -14,7 +14,6 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 
 | Who | Next up | Why it's first |
 |---|---|---|
-| Ishan | **Fix the 9B crash** (I15): try `--no-mmap`, then newer WSL / NVIDIA driver | M1 (week 4) needs the 7–9B model answering through the harness |
 | Ishan | I3 corrections memory, then I4 → I6 → I7 → I9 (the real Workbench) | M2 (week 6) needs a tool built, tested and repaired in the sandbox |
 | Soham | S3–S6: full action union + grammars, agent loop, context manager, guards | the real harness for M1; builds against the fakes |
 | Soham | `check_slot` + `Registry` interfaces (S13, S14) | contract due by week 3 |
@@ -27,7 +26,7 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | When | Milestone | Status | Proves |
 |---|---|---|---|
 | Week 1 | **M0 Contracts** | ✅ | fakes exist; 0.8B gives a valid action; `SimEnv` works. Read-only agent solved `shopsim-platinum-maharashtra` on a clean Docker app (verifier PASS) |
-| Week 4 | **M1 Read-only** | 🟡 | real harness + real RAG + `api_probe`: 7–9B answers L1. Real RAG ✅, 0.8B passes on the GPU ✅; ⛔ 9B crashes the VM (I15) |
+| Week 4 | **M1 Read-only** | 🟡 | real harness + real RAG + `api_probe`: 7–9B answers L1. Real RAG ✅; 0.8B and **9B both answer L1 (verifier PASS)** with the read-only harness ✅; waiting on Soham's real harness (S3–S6) |
 | Week 6 | **M2 Tool built** | ⏳ | 7–9B solves `shopsim-delay-compensation` (L3) with ≥1 repair; 0.8B solves L1–L2 |
 | Week 8 | **M3 Full system** | ⏳ | FSD-S end to end with subagents + Decision LLM; dashboard replay |
 | Week 9 | **M4 Generated apps** | ⏳ | AppForge seeds through the full system; v2 self-heal on ShopSim |
@@ -66,8 +65,8 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | I12 | AppForge: generated apps, docs, objectives, solvability check | ⏳ | 3 weeks; dev/test seeds kept apart |
 | I13 | Experiment runner: grid, budgets, laptop scheduling, aggregation | ⏳ | |
 | I14 | Env Manager: per-session networks, fresh containers per trial, leak check | ⏳ | contract (`EnvManager` + fake) due by week 5 |
-| I15 | GPU model serving (CUDA llama.cpp, small/large profiles, 9B checkpoint) | 🟡 | PR #8. Small ✅ (263 tok/s, 3.1 GB). Large serves (56 tok/s, 6.0 GB) but ⛔ **crashes the WSL VM in recordings** (virtual machine check; PLAN §15.1). Next: `--no-mmap` |
-| I16 | Live runs + recordings for both tracks | 🟡 | PR #8. Recorder + replay test ✅; 0.8B recordings ✅ (1 pass, 2 budget-exhausted); 9B recordings ⛔ on I15 |
+| I15 | GPU model serving (CUDA llama.cpp, small/large profiles, 9B checkpoint) | ✅ | PR #8, #12. Small 257 tok/s, 3.1 GB; large 58 tok/s, 5.7 GB. VM crash fixed with `--load-mode none` (PLAN §15.1) |
+| I16 | Live runs + recordings for both tracks | 🟡 | PR #8, #12. Recorder + replay ✅; 0.8B and 9B recordings ✅ (each: 1 pass, 2 budget-exhausted; 9B replies bit-identical across sessions). Ongoing: milestone live checks |
 | I17 | 💡 Laya decision model: dataset, fine-tune, evaluate | ⏳ | PLAN §11.4; weeks 7–9; needs S9 decision logging |
 
 ## Soham: agent brain and demo surface
@@ -104,7 +103,6 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 
 | Item | Status | Owner |
 |---|---|---|
-| 9B profile crashes the Docker WSL VM (3/3 recording sessions) | ⛔ next: `--no-mmap`; each test can briefly stop the other Docker containers | Ishan |
 | PR #10: rename to FORGE (decided) + FactorySim demo app (6 open questions in `alternative.md` §11) | ⏳ needs both | Ishan + Soham |
 | `poster/` (FORGE poster sources + renders) not committed | ⏳ commit sources, ignore `poster/out/` | Ishan |
 | Delete the merged `soham/read-only-harness` branch | ⏳ | Soham |
