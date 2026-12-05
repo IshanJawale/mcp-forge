@@ -1,0 +1,436 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>FORGE · AIP-2 poster (clean) · Plaksha University</title>
+<!-- A1 portrait (594 × 841 mm). Laid out on a 1560 × 2209 px sheet; printed at zoom 1.4391 (= 2245 px / 1560 px).
+     Decluttered version of forge-poster.html: same data (results.js), fewer words, more white space. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=block" rel="stylesheet">
+<style>
+  @page { size: 594mm 841mm; margin: 0; }
+  :root {
+    --ink: #0E2327; --body: #2A3F43; --muted: #5B7175; --rule: #CBD8DA; --hair: #E6EDEE;
+    --teal: #007878; --teal-tint: #EEF6F6; --ember: #D9531A; --ember-ink: #B4410F; --ember-tint: #FDF1EA; --grey-tint: #F4F7F7;
+  }
+  * { box-sizing: border-box; }
+  html { zoom: 1.4391; }
+  body { margin: 0; background: #fff; color: var(--body); font-family: Inter, "Segoe UI", sans-serif; font-size: 15px; line-height: 1.5;
+         -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .sheet { width: 1560px; height: 2209px; overflow: hidden; padding: 40px 60px 30px; display: flex; flex-direction: column; gap: 18px; }
+  p { margin: 0; }
+  .mono { font-family: "JetBrains Mono", monospace; }
+  .sec { display: flex; flex-direction: column; gap: 16px; }
+  h2 { margin: 0; padding-top: 12px; border-top: 1px solid var(--ink); font: 800 25px/1.1 Archivo, sans-serif; font-stretch: 110%;
+       color: var(--ink); display: flex; align-items: baseline; gap: 12px; }
+  h2 .num { font: 600 13px "JetBrains Mono", monospace; color: var(--ember-ink); letter-spacing: 1px; }
+  h2 .aside { margin-left: auto; font: 500 11.5px "JetBrains Mono", monospace; letter-spacing: .8px; color: var(--muted); text-transform: uppercase; }
+  .cap { font-size: 13px; color: var(--muted); }
+
+  /* header */
+  .top { display: flex; justify-content: space-between; align-items: center; }
+  .kicker { font: 600 12px "JetBrains Mono", monospace; letter-spacing: 1.8px; text-transform: uppercase; color: var(--teal); }
+  .top img { height: 54px; }
+  .titlerow { display: flex; align-items: flex-end; gap: 44px; margin-top: 6px; }
+  .forge { margin: 0; font: 900 136px/.8 Archivo, sans-serif; font-stretch: 125%; letter-spacing: -3px; color: var(--ink); position: relative; padding-bottom: 20px; }
+  .forge::after { content: ""; position: absolute; left: 6px; bottom: 0; width: 140px; height: 9px; background: var(--ember); }
+  .acronym { font: 500 24px/1.18 Archivo, sans-serif; color: var(--muted); padding-bottom: 14px; }
+  .acronym b { color: var(--ember); font-weight: 800; }
+  .lede { margin-top: 20px; font: 600 27px/1.25 Archivo, sans-serif; color: var(--ink); letter-spacing: -.2px; max-width: 1180px; }
+  .lede em { font-style: normal; color: var(--teal); }
+  .people { margin-top: 12px; display: flex; gap: 28px; align-items: baseline; font-size: 16px; color: var(--ink); }
+  .people .who { font-weight: 700; font-size: 19px; }
+  .people .role { color: var(--muted); font-size: 13.5px; margin-right: 8px; }
+  .people .sep { width: 1px; height: 18px; background: var(--rule); align-self: center; }
+
+  /* 01 question */
+  .qrow { display: grid; grid-template-columns: 1fr 1fr; gap: 64px; align-items: start; }
+  .question { font: 800 36px/1.12 Archivo, sans-serif; font-stretch: 105%; color: var(--ink); }
+  .question::before { content: "“"; color: var(--ember); } .question::after { content: "”"; color: var(--ember); }
+  .bet { margin-top: 12px; font-size: 16px; color: var(--body); }
+  .prob { margin-top: 14px; font-size: 15.5px; color: var(--muted); }
+  .bet b { color: var(--ember-ink); }
+  .rq { margin: 0; padding: 0; list-style: none; display: grid; gap: 7px; font-size: 15.5px; color: var(--ink); }
+  .rq li { display: grid; grid-template-columns: 46px 1fr; }
+  .rq span { font: 700 12.5px "JetBrains Mono", monospace; color: var(--teal); padding-top: 3px; }
+
+  /* 02 architecture */
+  .arch svg { width: 100%; height: auto; display: block; }
+
+  /* 03 run + 04 apps */
+  .row { display: grid; grid-template-columns: 650px 1fr; gap: 48px; }
+  .task { font-size: 16px; color: var(--ink); }
+  .task b { font-weight: 600; color: var(--muted); font-size: 13px; letter-spacing: .5px; text-transform: uppercase; font-family: "JetBrains Mono", monospace; margin-right: 8px; }
+  .steps { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: 26px auto 1fr; column-gap: 14px; align-items: center; }
+  .steps > * { padding: 6px 0; border-bottom: 1px solid var(--hair); }
+  .steps .n { padding: 0; border: 0; width: 26px; height: 26px; border-radius: 50%; background: var(--ink); color: #fff; display: grid; place-items: center; font: 600 12px "JetBrains Mono", monospace; }
+  .steps .n.ok { background: var(--teal); }
+  .steps code { font: 500 13.5px "JetBrains Mono", monospace; color: var(--ink); }
+  .steps .r { font-size: 15px; color: var(--muted); }
+  .steps .r b { color: var(--ink); }
+  .steps .last { border-bottom: 0; }
+  .pass { font: 700 12px "JetBrains Mono", monospace; color: #fff; background: var(--teal); border-radius: 5px; padding: 2px 8px; letter-spacing: .6px; }
+  .apps { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: stretch; }
+  .phases { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+  .ph { font: 600 10.5px "JetBrains Mono", monospace; padding: 4px 8px; border-radius: 999px; background: var(--grey-tint); color: var(--ink); }
+  .ph.on { background: var(--ink); color: #fff; } .ph.rp { background: var(--ember-tint); color: var(--ember-ink); }
+  .phases i { font-style: normal; color: #A9BBBE; font: 600 11px "JetBrains Mono", monospace; }
+  .app.trap { background: var(--grey-tint); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chips span { font-size: 13.5px; color: var(--ink); background: #fff; border: 1px solid var(--rule); border-radius: 999px; padding: 3px 11px; }
+  .v2 { font-size: 14.5px; color: var(--ink); } .v2 b { color: var(--ember-ink); }
+  .app { border-radius: 14px; padding: 18px 22px; display: flex; flex-direction: column; gap: 12px; }
+  .app.fac { background: var(--ember-tint); }
+  .app .hd { display: flex; align-items: center; gap: 12px; }
+  .app h3 { margin: 0; font: 800 21px Archivo, sans-serif; font-stretch: 105%; color: var(--ink); }
+  .app .sub { color: var(--muted); font-size: 14.5px; }
+  .tag { margin-left: auto; font: 600 10.5px "JetBrains Mono", monospace; letter-spacing: .9px; text-transform: uppercase; color: #fff; border-radius: 999px; padding: 4px 10px; }
+  .tag.tl { background: var(--teal); } .tag.em { background: var(--ember-ink); }
+  .sec.q { border-top: 1px solid var(--ink); padding-top: 20px; }
+  .facrow { display: flex; flex-direction: column; gap: 12px; }
+  .facrow svg { width: 100%; height: auto; }
+  .facrow p { font-size: 15px; color: var(--ink); }
+
+  /* 05 results */
+  .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+  .tile { border: 1px solid var(--rule); border-radius: 14px; padding: 12px 18px 14px; display: flex; flex-direction: column; gap: 2px; }
+  .tile .s { font: 500 11px "JetBrains Mono", monospace; letter-spacing: .6px; text-transform: uppercase; color: var(--muted); }
+  .tile .v { font: 800 36px/1.05 Archivo, sans-serif; font-stretch: 110%; color: var(--ink); letter-spacing: -.5px; }
+  .tile .v small { font-size: 17px; font-weight: 700; color: var(--muted); margin-left: 4px; letter-spacing: 0; }
+  .tile .l { font-size: 14px; color: var(--body); }
+  .tile.hl { background: var(--ink); border-color: var(--ink); }
+  .tile.hl .v, .tile.hl .l { color: #fff; } .tile.hl .s { color: #8FD6DE; } .tile.hl .v small { color: #9FB3B6; }
+  .tile.pending { border-style: dashed; } .tile .v.na { color: #B8C8CB; }
+  .charthd { display: flex; align-items: baseline; gap: 14px; margin-top: 6px; }
+  .charthd h3 { margin: 0; font: 700 17px Inter, sans-serif; color: var(--ink); }
+  .legend { margin-left: auto; display: flex; align-items: center; gap: 7px; font: 500 11.5px "JetBrains Mono", monospace; letter-spacing: .6px; color: var(--muted); text-transform: uppercase; }
+  .sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; } .sw.a { background: #D9531A; } .sw.b { background: #0090A0; }
+  .sw.ref { width: 20px; height: 0; border-top: 2px dashed var(--ink); border-radius: 0; }
+  #chart { width: 100%; height: auto; display: block; }
+
+  /* footer */
+  .foot { margin-top: auto; padding-top: 16px; border-top: 1px solid var(--ink); display: flex; justify-content: space-between; align-items: center; gap: 40px; }
+  .closing { white-space: nowrap; font: 800 25px/1.15 Archivo, sans-serif; font-stretch: 105%; color: var(--ink); }
+  .closing em { font-style: normal; color: var(--ember); }
+  .stack { font-size: 13px; color: var(--muted); text-align: right; line-height: 1.55; }
+  .stack b { color: var(--ink); font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="sheet">
+
+  <header>
+    <div class="top">
+      <div class="kicker">AIP-2 Project · MS in Artificial Intelligence · 2026</div>
+      <img src="assets/plaksha-logo.png" alt="Plaksha University">
+    </div>
+    <div class="titlerow">
+      <h1 class="forge">FORGE</h1>
+      <div class="acronym">Autonomous <b>F</b>ramework for <b>O</b>rchestration,<br><b>R</b>easoning, <b>G</b>eneration and <b>E</b>xecution</div>
+    </div>
+    <p class="lede">Small local models that learn an app they have <em>never seen</em> from its docs alone, then <em>build, test and repair</em> the tools they need.</p>
+    <div class="people">
+      <div><span class="who">Ishan Jawale</span> · <span class="who">Soham Wagh</span></div>
+      <div class="sep"></div>
+      <div><span class="role">Mentor</span><b>Dr. Subrat Panda</b></div>
+      <div class="sep"></div>
+      <div><span class="role">Institution</span><b>Plaksha University</b></div>
+    </div>
+  </header>
+
+  <section class="sec q">
+    <div class="qrow">
+      <div>
+        <p class="question">What happens when an agent doesn’t have the tool it needs?</p>
+        <p class="prob">Agents can only use tools someone already built. Faced with an unfamiliar app, a missing tool or a changed API, they stall, and strong results usually need large paid models.</p>
+      </div>
+      <div>
+      <ul class="rq">
+        <li><span>RQ1</span>Can a small model build a working tool from docs alone?</li>
+        <li><span>RQ2</span>How much of the small-to-large gap does the harness close?</li>
+        <li><span>RQ3</span>Do subagents that the model starts itself help?</li>
+        <li><span>RQ4</span>Does a small Decision LLM steer better than fixed rules?</li>
+        <li><span>RQ5</span>Can it repair its own tool when the API changes?</li>
+      </ul>
+      <p class="bet"><b>Our bet:</b> a well-built harness lets a small local model do what usually takes one many times its size.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec arch">
+    <h2><span class="num">02</span>How FORGE works<span class="aside">Own harness · local open-weight models only</span></h2>
+    <svg viewBox="0 0 1280 480" role="img" aria-label="An objective goes to the lead agent, steered by a controller. The lead searches the docs, starts subagents and builds missing tools. Everything runs in isolated Docker environments, and a hidden verifier checks the database after submit.">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3D5357"/></marker>
+        <marker id="ahE" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#B4410F"/></marker>
+        <style>
+          .k { font: 600 11.5px 'JetBrains Mono', monospace; letter-spacing: 1.5px; }
+          .t { font: 600 17px Inter, sans-serif; fill: #0E2327; }
+          .m { font: 400 14px Inter, sans-serif; fill: #5B7175; }
+          .c { font: 500 13px 'JetBrains Mono', monospace; fill: #0E2327; }
+          .cs { font: 500 11.5px 'JetBrains Mono', monospace; fill: #5B7175; }
+          .ln { stroke: #3D5357; stroke-width: 1.4; fill: none; }
+        </style>
+      </defs>
+
+      <!-- top band -->
+      <rect x="0" y="0" width="280" height="86" rx="12" fill="#fff" stroke="#CBD8DA"/>
+      <text x="20" y="26" class="k" fill="#007878">OBJECTIVE</text>
+      <text x="20" y="52" class="t">A task in plain English</text>
+      <text x="20" y="72" class="m">plus the app's docs and API URL</text>
+      <rect x="380" y="0" width="520" height="86" rx="12" fill="#0E2327"/>
+      <text x="402" y="26" class="k" fill="#7FD3DD">LEAD AGENT</text>
+      <text x="402" y="52" class="t" style="fill:#fff">One typed JSON action per step</text>
+      <text x="402" y="72" class="m" style="fill:#B9C9CC">grammar-constrained · Qwen builder on llama.cpp</text>
+      <rect x="1000" y="0" width="280" height="86" rx="12" fill="#fff" stroke="#CBD8DA"/>
+      <text x="1020" y="26" class="k" fill="#007878">CONTROLLER</text>
+      <text x="1020" y="52" class="t">Workflow decisions D1–D5</text>
+      <text x="1020" y="72" class="m">fixed rules or a 1B Decision LLM</text>
+      <line x1="280" y1="43" x2="377" y2="43" class="ln" marker-end="url(#ah)"/>
+      <line x1="903" y1="43" x2="997" y2="43" class="ln" marker-start="url(#ah)" marker-end="url(#ah)"/>
+      <text x="950" y="34" class="cs" text-anchor="middle">steers</text>
+
+      <!-- fan-out with the actions each branch uses -->
+      <path d="M640,86 V106 M200,106 H1080" class="ln"/>
+      <path d="M200,106 V131" class="ln" marker-end="url(#ah)"/>
+      <path d="M640,106 V131" class="ln" marker-end="url(#ah)"/>
+      <path d="M1080,106 V131" class="ln" marker-end="url(#ah)"/>
+      <text x="208" y="125" class="cs">search_docs · read_doc</text>
+      <text x="648" y="125" class="cs">spawn_subagents</text>
+      <text x="1072" y="125" class="cs" text-anchor="end">write_spec · write_code · run_tests</text>
+
+      <!-- knowledge -->
+      <rect x="0" y="134" width="400" height="176" rx="14" fill="#EEF6F6"/>
+      <text x="22" y="164" class="k" fill="#007878">KNOWLEDGE</text>
+      <text x="22" y="192" class="t">Hybrid search over the docs</text>
+      <rect x="22" y="210" width="74" height="32" rx="7" fill="#fff" stroke="#BFD3D5"/><text x="59" y="231" class="c" text-anchor="middle">BM25</text>
+      <rect x="104" y="210" width="112" height="32" rx="7" fill="#fff" stroke="#BFD3D5"/><text x="160" y="231" class="c" text-anchor="middle">bge-small</text>
+      <line x1="218" y1="226" x2="238" y2="226" class="ln" marker-end="url(#ah)"/>
+      <rect x="240" y="210" width="58" height="32" rx="7" fill="#007878"/><text x="269" y="231" class="c" text-anchor="middle" style="fill:#fff">RRF</text>
+      <line x1="300" y1="226" x2="316" y2="226" class="ln" marker-end="url(#ah)"/>
+      <rect x="318" y="210" width="60" height="32" rx="7" fill="#fff" stroke="#BFD3D5"/><text x="348" y="231" class="c" text-anchor="middle">top-4</text>
+      <text x="22" y="276" class="m"><tspan fill="#B4410F" font-weight="600">+ corrections memory:</tspan> when the API</text>
+      <text x="22" y="295" class="m">contradicts the docs, a proven fix is stored</text>
+
+      <!-- team -->
+      <rect x="440" y="134" width="400" height="176" rx="14" fill="#F4F7F7"/>
+      <text x="462" y="164" class="k" fill="#0E2327">AGENT TEAM</text>
+      <text x="462" y="192" class="t">Subagents it starts on demand</text>
+      <rect x="462" y="208" width="174" height="34" rx="8" fill="#fff" stroke="#D5DEE0"/><text x="549" y="230" class="c" text-anchor="middle">researcher</text>
+      <rect x="644" y="208" width="174" height="34" rx="8" fill="#fff" stroke="#D5DEE0"/><text x="731" y="230" class="c" text-anchor="middle">builder</text>
+      <rect x="462" y="248" width="174" height="34" rx="8" fill="#fff" stroke="#D5DEE0"/><text x="549" y="270" class="c" text-anchor="middle">test_writer</text>
+      <rect x="644" y="248" width="174" height="34" rx="8" fill="#fff" stroke="#D5DEE0"/><text x="731" y="270" class="c" text-anchor="middle">debugger</text>
+      <text x="462" y="300" class="cs">≤ 3 at once · own small context · typed results</text>
+
+      <!-- tool builder -->
+      <rect x="880" y="134" width="400" height="176" rx="14" fill="#FDF1EA"/>
+      <text x="902" y="164" class="k" fill="#B4410F">TOOL BUILDER</text>
+      <text x="902" y="192" class="t">Builds the MCP tool it is missing</text>
+      <rect x="902" y="210" width="52" height="32" rx="7" fill="#fff" stroke="#E8C4AE"/><text x="928" y="231" text-anchor="middle" class="c">Spec</text>
+      <rect x="968" y="210" width="54" height="32" rx="7" fill="#fff" stroke="#E8C4AE"/><text x="995" y="231" text-anchor="middle" class="c">Code</text>
+      <rect x="1036" y="210" width="62" height="32" rx="7" fill="#fff" stroke="#E8C4AE"/><text x="1067" y="231" text-anchor="middle" class="c">Check</text>
+      <rect x="1112" y="210" width="54" height="32" rx="7" fill="#fff" stroke="#E8C4AE"/><text x="1139" y="231" text-anchor="middle" class="c">Test</text>
+      <rect x="1180" y="210" width="80" height="32" rx="7" fill="#0E2327"/><text x="1220" y="231" text-anchor="middle" class="c" style="fill:#fff">Register</text>
+      <line x1="955" y1="226" x2="966" y2="226" class="ln" marker-end="url(#ah)"/>
+      <line x1="1023" y1="226" x2="1034" y2="226" class="ln" marker-end="url(#ah)"/>
+      <line x1="1099" y1="226" x2="1110" y2="226" class="ln" marker-end="url(#ah)"/>
+      <line x1="1167" y1="226" x2="1178" y2="226" class="ln" marker-end="url(#ah)"/>
+      <path d="M1139,243 C1139,270 995,270 995,246" fill="none" stroke="#B4410F" stroke-width="1.6" stroke-dasharray="4 3" marker-end="url(#ahE)"/>
+      <text x="902" y="283" class="cs" style="fill:#B4410F">repair: diagnose → patch → retest</text>
+      <text x="902" y="300" class="cs">safety checks · tests as data · frozen tests</text>
+
+      <!-- docker band -->
+      <text x="16" y="354" class="k" fill="#5B7175">ISOLATED DOCKER ENVIRONMENTS · FRESH FOR EVERY TRIAL</text>
+      <rect x="0" y="362" width="1280" height="80" rx="16" fill="none" stroke="#A9BBBE" stroke-dasharray="6 4"/>
+      <rect x="14" y="374" width="240" height="56" rx="10" fill="#fff" stroke="#CBD8DA"/>
+      <text x="30" y="397" class="k" fill="#007878">MODEL SERVERS</text><text x="30" y="418" class="m">llama.cpp on a laptop GPU</text>
+      <rect x="266" y="374" width="240" height="56" rx="10" fill="#fff" stroke="#CBD8DA"/>
+      <text x="282" y="397" class="k" fill="#007878">STAGING APP</text><text x="282" y="418" class="m">where tools are tested</text>
+      <rect x="518" y="374" width="240" height="56" rx="10" fill="#fff" stroke="#0E2327" stroke-width="1.6"/>
+      <text x="534" y="397" class="k" fill="#0E2327">LIVE APP</text><text x="534" y="418" class="m">only registered tools write</text>
+      <rect x="770" y="374" width="240" height="56" rx="10" fill="#fff" stroke="#CBD8DA"/>
+      <text x="786" y="397" class="k" fill="#B4410F">TOOL SANDBOX</text><text x="786" y="418" class="m">offline · read-only · 256 MB</text>
+      <rect x="1022" y="374" width="244" height="56" rx="10" fill="#0E2327"/>
+      <text x="1038" y="397" class="k" fill="#7FD3DD">HIDDEN VERIFIER</text><text x="1038" y="418" class="m" style="fill:#C5D3D5">DB diff → PASS/FAIL, no LLM</text>
+      <path d="M638,310 V372" class="ln" marker-end="url(#ah)"/>
+      <text x="648" y="340" class="cs">GET-only probes</text>
+      <path d="M940,310 V372" class="ln" marker-end="url(#ah)"/>
+      <text x="950" y="340" class="cs">tool bundle</text>
+      <path d="M638,430 V460 H1144 V432" fill="none" stroke="#3D5357" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#ah)"/>
+      <text x="891" y="476" class="cs" text-anchor="middle">after submit: the verifier compares the database before and after</text>
+    </svg>
+  </section>
+
+  <div class="row">
+    <section class="sec">
+      <h2><span class="num">03</span>A real run</h2>
+      <div class="phases"><span class="ph on">RESEARCH</span><i>›</i><span class="ph">SPEC</span><i>›</i><span class="ph">BUILD</span><i>›</i><span class="ph">TEST</span><i>⇄</i><span class="ph rp">REPAIR</span><i>›</i><span class="ph">REGISTER</span><i>›</i><span class="ph">EXECUTE</span><i>›</i><span class="ph on">SELF_CHECK</span><i>›</i><span class="ph on">SUBMIT</span></div>
+      <p class="task"><b>Task</b>“How many PLATINUM-tier customers are registered in Maharashtra?”</p>
+      <div class="steps">
+        <span class="n">1</span><code>search_docs</code><span class="r">finds <b>customers.md</b></span>
+        <span class="n">2</span><code>GET /v1/customers</code><span class="r">state MH, tier PLATINUM → <b>13 rows</b></span>
+        <span class="n">3</span><code>start_self_check</code><span class="r">checks before it answers</span>
+        <span class="n">4</span><code>GET /v1/customers</code><span class="r">same filter → <b>still 13</b></span>
+        <span class="n ok last">5</span><code class="last">submit 13</code><span class="r last">verifier <span class="pass">PASS</span></span>
+      </div>
+      <p class="cap">Phases gate which actions are allowed; this read-only task used the dark ones. Qwen3.5-0.8B · 5 model calls · 179 tokens · 2.6 s of model time · no stray writes.</p>
+    </section>
+
+    <section class="sec">
+      <h2><span class="num">04</span>The app it learns</h2>
+      <div class="apps">
+        <div class="app fac">
+          <div class="hd"><h3>FactorySim</h3><span class="tag em">Live demo</span></div>
+          <span class="sub" style="margin-top:-8px">A factory digital twin the agent has never seen</span>
+          <div class="facrow">
+            <svg viewBox="0 0 330 108" role="img" aria-label="Factory schematic: machine M4 has failed and its jobs are rerouted to M2 and the backup machine M7.">
+              <style>.fb{fill:#fff;stroke:#D9B49F}.ft{font:600 10px 'JetBrains Mono',monospace;fill:#0E2327}.fl{stroke:#5B7175;stroke-width:1.2;fill:none}</style>
+              <rect x="0" y="32" width="40" height="44" rx="5" class="fb"/><text x="20" y="58" class="ft" text-anchor="middle">RAW</text>
+              <line x1="40" y1="42" x2="58" y2="20" class="fl"/><line x1="40" y1="66" x2="58" y2="88" class="fl"/>
+              <rect x="58" y="8" width="36" height="24" rx="4" class="fb"/><text x="76" y="24" class="ft" text-anchor="middle">M1</text>
+              <rect x="108" y="8" width="36" height="24" rx="4" class="fb"/><text x="126" y="24" class="ft" text-anchor="middle">M2</text>
+              <rect x="158" y="8" width="36" height="24" rx="4" class="fb"/><text x="176" y="24" class="ft" text-anchor="middle">M3</text>
+              <line x1="94" y1="20" x2="108" y2="20" class="fl"/><line x1="144" y1="20" x2="158" y2="20" class="fl"/>
+              <rect x="58" y="76" width="36" height="24" rx="4" fill="#0E2327"/><text x="76" y="92" class="ft" text-anchor="middle" style="fill:#fff">M4 ✕</text>
+              <rect x="108" y="76" width="36" height="24" rx="4" class="fb"/><text x="126" y="92" class="ft" text-anchor="middle">M5</text>
+              <rect x="158" y="76" width="36" height="24" rx="4" class="fb"/><text x="176" y="92" class="ft" text-anchor="middle">M6</text>
+              <line x1="94" y1="88" x2="108" y2="88" class="fl"/><line x1="144" y1="88" x2="158" y2="88" class="fl"/>
+              <rect x="108" y="42" width="36" height="24" rx="4" class="fb" stroke-dasharray="3 2"/><text x="126" y="58" class="ft" text-anchor="middle">M7</text>
+              <path d="M80,76 C82,62 96,56 106,55" fill="none" stroke="#D9531A" stroke-width="1.6" stroke-dasharray="4 3"/>
+              <path d="M70,76 C64,52 96,42 116,33" fill="none" stroke="#D9531A" stroke-width="1.6" stroke-dasharray="4 3"/>
+              <line x1="194" y1="20" x2="214" y2="48" class="fl"/><line x1="194" y1="88" x2="214" y2="60" class="fl"/>
+              <rect x="214" y="38" width="40" height="32" rx="5" class="fb"/><text x="234" y="58" class="ft" text-anchor="middle">QC</text>
+              <line x1="254" y1="54" x2="270" y2="54" class="fl"/>
+              <rect x="270" y="32" width="60" height="44" rx="5" class="fb"/><text x="300" y="52" class="ft" text-anchor="middle">GOODS</text><text x="300" y="65" class="ft" text-anchor="middle">+ AGVs</text>
+            </svg>
+            <p>Machine M4 fails. The agent builds its own rerouting tool and keeps orders on time within an energy budget, live on the factory floor.</p>
+          </div>
+        </div>
+        <div class="app trap">
+          <div class="hd"><h3>Built-in traps</h3></div>
+          <span class="sub" style="margin-top:-8px">Failures that happen naturally</span>
+          <div class="chips"><span>pagination caps</span><span>token expiry</span><span>rate limits</span><span>wrong docs</span><span>flaky writes</span><span>partial batches</span><span>money units</span><span>time zones</span><span>date formats</span><span>case-sensitive enums</span></div>
+          <p class="v2"><b>API v2 switch:</b> the app changes mid-run, the tool breaks, and the agent must repair it (RQ5).</p>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <section class="sec">
+    <h2><span class="num">05</span>Results<span class="aside" id="res-status">Hidden verifier · mean of 3 trials</span></h2>
+    <div class="tiles" id="tiles-results">
+      <div class="tile hl"><span class="s">Full system · <span data-m="small.short"></span></span><span class="v" data-r="success.FSD-S" data-f="pct"></span><span class="l">of tasks solved</span></div>
+      <div class="tile"><span class="s">vs <span data-m="large.short"></span> alone · RQ2</span><span class="v" data-r="vsLarge" data-f="pts"></span><span class="l"><span data-m="small.short"></span> + FORGE vs a bare <span data-m="large.short"></span></span></div>
+      <div class="tile"><span class="s">Self-heal · RQ5</span><span class="v" data-r="selfHeal" data-f="pct"></span><span class="l">tools fixed after API v2</span></div>
+      <div class="tile"><span class="s">Subagents · RQ3</span><span class="v" data-r="subagentSpeedup" data-f="x"></span><span class="l">faster with a team</span></div>
+    </div>
+    <div class="tiles" id="tiles-measured" style="display:none">
+      <div class="tile hl"><span class="s">0.8B · L1 task</span><span class="v">PASS</span><span class="l">solved end to end</span></div>
+      <div class="tile"><span class="s">Qwen3.5 0.8B</span><span class="v">263<small>tok/s</small></span><span class="l">on a laptop GPU</span></div>
+      <div class="tile"><span class="s">GPU memory</span><span class="v">3.1<small>GB</small></span><span class="l">builder + decider</span></div>
+      <div class="tile"><span class="s">Engineering</span><span class="v">213</span><span class="l">automated tests</span></div>
+    </div>
+    <p class="cap">All on one laptop (RTX 5060, 8 GB): 0.8B 547 tok/s prompt · 9B Q4_K_M 56 tok/s in 6.0 GB · 1B decider 210 tok/s.</p>
+    <div class="charthd"><h3 id="chart-title">Scaffolding vs scale: success rate</h3>
+      <span class="legend" id="chart-legend"><i class="sw a"></i><span data-m="small.name"></span>&nbsp; <i class="sw b"></i><span data-m="large.name"></span>&nbsp; <i class="sw ref"></i><span data-m="large.short"></span> alone</span></div>
+    <svg id="chart" viewBox="0 0 1280 132" role="img" aria-label="Success rate for four configurations (naive loop, full harness, plus subagents, plus Decision LLM), each with the small and the large builder."></svg>
+    <p class="cap" id="gridcap"></p>
+  </section>
+
+  <footer class="foot">
+    <p class="closing">From agents that <em>use</em> tools to agents that <em>build</em> them.</p>
+    <p class="stack"><b>Local open-weight models only, zero API spend</b><br>
+      <span data-m="small.name"></span> + <span data-m="large.name"></span> builders · Llama 3.2 1B decider<br>
+      asyncio harness · Pydantic → JSON grammars · llama.cpp · MCP SDK · BM25 + bge-small · FastAPI · Docker</p>
+  </footer>
+</div>
+
+<script src="results.js"></script>
+<script>
+(function () {
+  const R = window.FORGE_RESULTS || {}, S = R.success || {}, g = R.grid || {}, M = R.models || {};
+  const has = v => typeof v === "number" && isFinite(v);
+  if (has(S["FSD-S"]) && has(S["N-L"])) R.vsLarge = S["FSD-S"] - S["N-L"];
+  const fmt = {
+    pct: v => Math.round(v) + "<small>%</small>",
+    x: v => v.toFixed(1) + "<small>×</small>",
+    pts: v => (v >= 0 ? "+" : "−") + Math.abs(Math.round(v)) + "<small>pts</small>",
+  };
+  const pick = (root, path) => { let v = root; for (const k of path.split(".")) v = v == null ? undefined : v[k]; return v; };
+  document.querySelectorAll("[data-m]").forEach(el => { const v = pick(M, el.dataset.m); el.textContent = v == null ? "?" : v; });
+  document.querySelectorAll("[data-r]").forEach(el => {
+    const v = pick(R, el.dataset.r);
+    if (has(v)) el.innerHTML = fmt[el.dataset.f](v);
+    else { el.textContent = "—"; el.classList.add("na"); el.closest(".tile").classList.add("pending"); }
+  });
+  const anyResult = Object.values(S).some(has) || [R.selfHeal, R.subagentSpeedup, R.deciderGain].some(has);
+  if (!anyResult) {
+    document.getElementById("tiles-results").style.display = "none";
+    document.getElementById("tiles-measured").style.display = "";
+    document.getElementById("res-status").textContent = "Measured on one laptop GPU";
+  }
+
+  const sm = (M.small || {}).short || "S", lg = (M.large || {}).short || "L";
+  const NS = "http://www.w3.org/2000/svg", svg = document.getElementById("chart"), W = 1280, H = 132;
+  const add = (tag, at, txt) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); if (txt != null) e.textContent = txt; svg.appendChild(e); return e; };
+  const mono = (w, s, c) => `font: ${w} ${s}px 'JetBrains Mono', monospace; fill: ${c}`;
+  const sans = (w, s, c) => `font: ${w} ${s}px Inter, sans-serif; fill: ${c}`;
+  const groups = [["N", "naive loop", "the model alone, plain prompt"],
+                  ["F", "full harness", "phases · docs RAG · tests · repair"],
+                  ["FS", "+ subagents", "a team it starts itself"],
+                  ["FSD", "+ Decision LLM", "a small LLM steers the workflow"]];
+  const CAP = `${g.configs} configs × ${g.tasks} tasks × ${g.trials} trials in fresh environments, scored by the verifier, never an LLM judge. Also: repairs to success, tokens, wall time, self-heal, subagent speed-up, decision accuracy.`;
+
+  if (Object.values(S).some(has)) {
+    document.getElementById("gridcap").textContent = CAP;
+    const L = 40, T = 20, B = 26, ph = H - T - B, gw = (W - L) / 4, bw = 72, gap = 6;
+    const y = v => T + ph - ph * v / 100;
+    for (const t of [0, 50, 100]) {
+      add("line", { x1: L, x2: W, y1: y(t), y2: y(t), stroke: t ? "#E6EDEE" : "#9FB3B6", "stroke-width": 1 });
+      add("text", { x: L - 10, y: y(t) + 4, "text-anchor": "end", style: mono(500, 11, "#5B7175") }, t + (t === 100 ? "%" : ""));
+    }
+    if (has(S["N-L"])) add("line", { x1: L, x2: W, y1: y(S["N-L"]), y2: y(S["N-L"]), stroke: "#0E2327", "stroke-width": 1.5, "stroke-dasharray": "5 4" });
+    groups.forEach(([k, name], i) => {
+      const cx = L + gw * i + gw / 2;
+      [["S", "#D9531A", -1], ["L", "#0090A0", 1]].forEach(([size, col, side]) => {
+        const x = side < 0 ? cx - gap / 2 - bw : cx + gap / 2, v = S[k + "-" + size];
+        add("rect", { x, y: T, width: bw, height: ph, rx: 5, fill: "#F4F7F7" });
+        if (has(v)) {
+          const h = Math.max(ph * v / 100, 5);
+          add("rect", { x, y: T + ph - h, width: bw, height: h, rx: 5, fill: col });
+          add("text", { x: x + bw / 2, y: T + ph - h - 6, "text-anchor": "middle", style: mono(700, 13, "#0E2327") + "; stroke: #fff; stroke-width: 4px; paint-order: stroke" }, Math.round(v) + "%");
+        } else add("text", { x: x + bw / 2, y: T + ph - 9, "text-anchor": "middle", style: mono(600, 14, "#B8C8CB") }, "—");
+      });
+      const lab = add("text", { x: cx, y: H - 5, "text-anchor": "middle", style: sans(400, 13.5, "#5B7175") });
+      lab.innerHTML = `<tspan style="font: 700 13px 'JetBrains Mono', monospace" fill="${k === "FSD" ? "#B4410F" : "#0E2327"}">${k}</tspan>  ${name}`;
+    });
+  } else {
+    // no results yet: show the experiment design
+    document.getElementById("chart-legend").style.display = "none";
+    document.getElementById("chart-title").textContent = "Scaffolding vs scale: the experiment";
+    document.getElementById("gridcap").textContent = `S = ${sm} builder, L = ${lg} builder. ` + CAP;
+    const cw = 272, step = (W - cw) / 3, ch = 100;
+    const fills = ["#F4F7F7", "#EEF6F6", "#EEF6F6", "#FDF1EA"];
+    groups.forEach(([k, name, desc], i) => {
+      const x = i * step;
+      add("rect", { x, y: 0, width: cw, height: ch, rx: 14, fill: fills[i] });
+      add("text", { x: x + 20, y: 34, style: `font: 800 26px Archivo, sans-serif; font-stretch: 110%; fill: ${k === "FSD" ? "#B4410F" : "#0E2327"}` }, k);
+      add("text", { x: x + 20 + (k.length * 20) + 10, y: 32, style: sans(600, 15, "#0E2327") }, name);
+      add("text", { x: x + 20, y: 57, style: sans(400, 14, "#5B7175") }, desc);
+      [["S", "#D9531A", 20], ["L", "#0090A0", 96]].forEach(([size, col, dx]) => {
+        add("rect", { x: x + dx, y: 67, width: 68, height: 22, rx: 11, fill: col });
+        add("text", { x: x + dx + 34, y: 82.5, "text-anchor": "middle", style: mono(700, 11.5, "#fff") }, k + "-" + size);
+      });
+      if (i < 3) add("text", { x: x + cw + (step - cw) / 2, y: 58, "text-anchor": "middle", style: mono(700, 20, "#A9BBBE") }, "›");
+    });
+    const nL = 96 + 34, fS = 3 * step + 20 + 34;
+    add("path", { d: `M${nL},89 V112 H${fS} V89`, fill: "none", stroke: "#0E2327", "stroke-width": 1.4, "stroke-dasharray": "4 3" });
+    const lab = add("text", { x: (nL + fS) / 2, y: 117, "text-anchor": "middle", style: sans(600, 15, "#0E2327") + "; stroke: #fff; stroke-width: 10px; paint-order: stroke" });
+    lab.innerHTML = `Headline test: <tspan fill="#B4410F">${sm} with all of FORGE</tspan> vs <tspan fill="#007A88">${lg} on its own</tspan>`;
+    svg.setAttribute("viewBox", "0 0 1280 124");
+  }
+})();
+</script>
+</body>
+</html>

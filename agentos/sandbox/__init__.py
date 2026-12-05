@@ -13,5 +13,6 @@ from agentos.sandbox.broker import (
     docker_cli,
     sandbox_profile,
 )
+from agentos.sandbox.target import BrokerSuiteTarget
 
-__all__ = ["BrokerConfig", "BrokerError", "SandboxBroker", "ToolBundle", "ToolHandle", "docker_cli", "sandbox_profile"]
+__all__ = ["BrokerSuiteTarget", "BrokerConfig", "BrokerError", "SandboxBroker", "ToolBundle", "ToolHandle", "docker_cli", "sandbox_profile"]
