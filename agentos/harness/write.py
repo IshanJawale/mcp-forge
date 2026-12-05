@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, NoReturn
@@ -26,15 +27,19 @@ from agentos.schemas.actions import (
     Phase,
     RegisterTool,
     RunTests,
+    SpawnSubagents,
     StartSpec,
     StartTests,
     Submit,
+    WaitSubagents,
     WriteCode,
     WriteSpec,
     WriteTests,
 )
 from agentos.schemas.results import RunOutcome
 from agentos.schemas.tools import RegisteredTool, SlotName, TestCase, TestReport, ToolState
+from agentos.subagents import SubagentManager
+from agentos.subagents.researcher import ResearchError
 
 
 class ActionObjective(BaseModel):
@@ -79,12 +84,15 @@ _PHASE_PROMPTS = {
 
 
 def _context(
-    objective: ActionObjective, session: LeadSession, workbench: Workbench, tool_run: _ToolRun, step: int,
+    objective: ActionObjective, session: LeadSession, workbench: Workbench, tool_run: _ToolRun,
     limits: ContextLimits,
 ) -> list[Message]:
     instruction = _PHASE_PROMPTS[session.phase]
     if session.phase == Phase.REPAIR and tool_run.research_before_repair:
         instruction = "Retrieve public documentation about the staging failure before patching the code. " + instruction
+    if session.phase == Phase.RESEARCH and session.subagents is not None:
+        instruction += (" For disjoint resources you may spawn researchers with docs:<resource> scopes. "
+                        "Wait for their IDs before starting the spec. Keep lead GET and documentation evidence.")
     system = f"{_LEAD_PROMPT.rstrip()}\nPhase: {session.phase.value}. {instruction}"
     artifacts = []
     if tool_run.tool:
@@ -95,10 +103,13 @@ def _context(
         if session.phase == Phase.REPAIR:
             artifacts.extend(f"{slot}:\n{code}" for slot, code in reversed(tool_run.slots.items()))
         artifacts.append("Tool spec: " + state.spec.model_dump_json())
+    task = f"Steps left: {session.budget_left().steps}\nObjective: {objective.task}"
+    if session.subagents and session.subagents.pending_ids:
+        task = f"Researchers to collect: {', '.join(session.subagents.pending_ids)}\n{task}"
     return write_messages(
         limits,
         system=system,
-        task=f"Steps left: {session.budget.steps - step}\nObjective: {objective.task}",
+        task=task,
         knowledge=reversed(session.knowledge.values()),
         artifacts=artifacts,
         memory=reversed(session.notes),
@@ -114,7 +125,8 @@ class WriteHarness:
         self, model: CompletionClient, docs: DocsIndex, probe: Probe, workbench: Workbench,
         events: EventBus, budget: WriteBudget | None = None, *, registry: Registry | None = None,
         model_name: str | None = None, run_config: dict[str, JsonValue] | None = None,
-        decider: Decider | None = None,
+        decider: Decider | None = None, research_model_for: Callable[[str], CompletionClient] | None = None,
+        research_probe_for: Callable[[], Probe] | None = None,
     ) -> None:
         self._model = model
         self._docs = docs
@@ -126,10 +138,15 @@ class WriteHarness:
         self._model_name = model_name or type(model).__name__
         self._run_config = {**(run_config or {}), "budget": self._budget.model_dump(mode="json")}
         self._decider = decider
+        self._research_model_for = research_model_for
+        self._research_probe_for = research_probe_for or (lambda: probe)
 
     async def run(self, objective: ActionObjective) -> RunOutcome:
+        subagents = None
+        if self._research_model_for is not None and objective.level != "L1":
+            subagents = SubagentManager(self._research_model_for, self._docs, self._research_probe_for, self._events)
         session = LeadSession(self._model, self._docs, self._probe, self._events, self._budget, mode="write",
-                              decider=self._decider)
+                              decider=self._decider, subagents=subagents)
         tool_run = _ToolRun()
         session.start(objective.id, objective.level)
         try:
@@ -142,15 +159,20 @@ class WriteHarness:
             return session.finish("budget_exhausted", reason, tools_built=tool_run.built)
         except RunStopped as exc:
             return session.finish(exc.status, str(exc), tools_built=tool_run.built)
+        finally:
+            if subagents is not None:
+                await subagents.close()
 
     async def _run(self, objective: ActionObjective, session: LeadSession, tool_run: _ToolRun) -> RunOutcome:
         for step in range(self._budget.steps):
+            if session.budget_left().steps == 0:
+                break
             if step and step % 10 == 0 and session.phase not in (Phase.EXECUTE, Phase.SELF_CHECK, Phase.SUBMIT):
                 options = ("continue", "give_up") if step * 2 >= self._budget.steps else ("continue",)
                 decision = await session.controller.choose(session.controller_state(), "D4", options)
                 if decision.decision == "give_up":
                     return session.finish("gave_up", decision.reason, tools_built=tool_run.built)
-            messages = _context(objective, session, self._workbench, tool_run, step, self._budget.context)
+            messages = _context(objective, session, self._workbench, tool_run, self._budget.context)
             action = await session.next_action(messages, step)
             if action is None:
                 continue
@@ -165,10 +187,30 @@ class WriteHarness:
                         elif session.phase == Phase.RESEARCH:
                             tool_run.researched |= success
                     case StartSpec():
-                        if tool_run.researched and session.knowledge:
+                        if session.subagents and session.subagents.open_count:
+                            session.reject("Wait for the outstanding researchers before specifying the tool.")
+                        elif tool_run.researched and session.knowledge:
                             session.transition(Phase.SPEC, "Retrieved docs and confirmed a public GET")
                         else:
                             session.reject("Retrieve relevant docs and complete a public GET before specifying the tool.")
+                    case SpawnSubagents():
+                        assert session.subagents is not None
+                        assignments = session.subagents.plan(action.tasks, session.budget_left(), self._budget.steps)
+                        options = (f"research_k({len(assignments)})", "none")
+                        decision = await session.controller.choose(session.controller_state(), "D1", options)
+                        if decision.decision == "none":
+                            session.reject(f"Research spawn declined: {decision.reason}")
+                        else:
+                            ids = session.subagents.spawn(assignments, decision.reason)
+                            session.recent.append(f"Researchers started: {', '.join(ids)}. Use wait_subagents to collect.")
+                    case WaitSubagents():
+                        assert session.subagents is not None
+                        results = await session.subagents.wait(action.ids)
+                        for agent_id, result in results.items():
+                            label = "Partial research" if result.partial else "Research"
+                            session.notes.append(f"{label} from {agent_id}: {result.notes.model_dump_json()}")
+                        session.recent.append(f"Collected researchers: {', '.join(results)}")
+                        session.repeats.clear()
                     case WriteSpec():
                         spec = action.spec.model_copy(update={"version": "0.1.0"})
                         state = await self._workbench.write_spec(spec)
@@ -224,6 +266,8 @@ class WriteHarness:
                 session.reject(f"{exc.code}: {exc.message}")
             except RegistryError as exc:
                 raise RunStopped("gave_up", str(exc)) from exc
+            except ResearchError as exc:
+                session.reject(str(exc))
 
         return session.finish("budget_exhausted", "Step budget exhausted", tools_built=tool_run.built)
 

@@ -122,6 +122,14 @@ class SpawnSubagents(_Strict):
     tasks: list[SubagentTask] = Field(min_length=1, max_length=3)
 
 
+class ResearcherTask(SubagentTask):
+    archetype: Literal["researcher"]
+
+
+class SpawnResearchers(SpawnSubagents):
+    tasks: list[ResearcherTask] = Field(min_length=1, max_length=3)
+
+
 class DebuggerTask(SubagentTask):
     archetype: Literal["debugger"]
 
@@ -199,12 +207,18 @@ _WRITE_LEAD_MODELS = {
     Phase.REPAIR: (SearchDocs, ReadDoc, ApiProbe, WriteCode, Note, ProposeDocCorrection, StartTests),
 }
 
+_WRITE_RESEARCH_MODELS = {
+    **_WRITE_LEAD_MODELS,
+    Phase.RESEARCH: (*_WRITE_LEAD_MODELS[Phase.RESEARCH], SpawnResearchers, WaitSubagents),
+}
+
 
 @lru_cache
 def _action_adapter(
-    phase: Phase, allow_give_up: bool, profile: Literal["full", "read_only", "write_lead"],
+    phase: Phase, allow_give_up: bool, profile: Literal["full", "read_only", "write_lead", "write_research"],
 ) -> TypeAdapter:
-    profiles = {"full": _PHASE_MODELS, "read_only": _READ_ONLY_MODELS, "write_lead": _WRITE_LEAD_MODELS}
+    profiles = {"full": _PHASE_MODELS, "read_only": _READ_ONLY_MODELS, "write_lead": _WRITE_LEAD_MODELS,
+                "write_research": _WRITE_RESEARCH_MODELS}
     models = profiles[profile][phase]
     if allow_give_up and GiveUp not in models:
         models += (GiveUp,)
@@ -224,9 +238,9 @@ def parse_action(
     return _action_adapter(phase, allow_give_up, "read_only" if read_only else "full").validate_json(raw)
 
 
-def write_action_schema(phase: Phase, *, allow_give_up: bool = False) -> dict:
-    return _action_adapter(phase, allow_give_up, "write_lead").json_schema()
+def write_action_schema(phase: Phase, *, allow_give_up: bool = False, research_subagents: bool = False) -> dict:
+    return _action_adapter(phase, allow_give_up, "write_research" if research_subagents else "write_lead").json_schema()
 
 
-def parse_write_action(raw: str, phase: Phase, *, allow_give_up: bool = False) -> Action:
-    return _action_adapter(phase, allow_give_up, "write_lead").validate_json(raw)
+def parse_write_action(raw: str, phase: Phase, *, allow_give_up: bool = False, research_subagents: bool = False) -> Action:
+    return _action_adapter(phase, allow_give_up, "write_research" if research_subagents else "write_lead").validate_json(raw)

@@ -62,6 +62,8 @@ async def _run(args: argparse.Namespace) -> int:
     config = ModelsConfig.load(args.models)
     if args.model not in config.models:
         raise ValueError(f"Model key is absent from {args.models}: {args.model}")
+    if args.research_subagents and not isinstance(objective, ActionObjective):
+        raise ValueError("Research subagents are available for write objectives")
     if args.decision_model is not None:
         if not isinstance(objective, ActionObjective):
             raise ValueError("The decision model is available for write objectives")
@@ -96,10 +98,17 @@ async def _run(args: argparse.Namespace) -> int:
             outcome = await ReadOnlyHarness(llm, docs, probe, events).run(objective)
         else:
             assert workbench is not None and registry_path is not None
+            research_model_for = None
+            if args.research_subagents:
+                def research_model_for(agent_id: str) -> LLMClient:
+                    return LLMClient(config, args.model, events=events, agent_id=agent_id)
+
             outcome = await WriteHarness(
                 llm, docs, probe, workbench, events, registry=Registry(registry_path), model_name=args.model,
-                run_config={"docs": args.docs, "app_version": args.version, "decision_model": args.decision_model},
-                decider=decider,
+                run_config={"docs": args.docs, "app_version": args.version, "decision_model": args.decision_model,
+                            "research_subagents": args.research_subagents},
+                decider=decider, research_model_for=research_model_for,
+                research_probe_for=lambda: ShopProbe(http, SimAppConfig(version=args.version)),
             ).run(objective)
     print(json.dumps({
         "objective": objective.id,
@@ -123,6 +132,7 @@ def main() -> int:
     run.add_argument("--models", type=Path, default=ROOT / "config/models.yaml")
     run.add_argument("--model", default="builder-small")
     run.add_argument("--decision-model", help="Optional local model key for write-workflow decisions")
+    run.add_argument("--research-subagents", action="store_true", help="Enable scoped research on write objectives")
     run.add_argument("--docs", choices=["hybrid", "fake"], default="hybrid",
                      help="hybrid = BM25 + bge-small + RRF (PLAN §12.1); fake = keyword overlap")
     run.add_argument("--log-dir", type=Path, default=Path("data/runs"))
