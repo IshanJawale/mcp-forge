@@ -592,6 +592,14 @@ docker run --rm --network sim_<sid> \               # internal network: the app'
 - **MCP transport:** streamable HTTP inside `sim_<sid>`. The tool listens only on the internal network, and there is no stdio relay through the broker.
 - Per-call timeout 20 s; per test-suite timeout 120 s.
 - Generated code never runs on the host or inside the harness container.
+- **As built** (`agentos/sandbox/broker.py`, `agentos/mcp_client/`, TEAM I6):
+  - The bundle is a `ToolSpec` plus slots. The broker renders `server.py` from the template itself and re-runs the checks (plus the S13 hook), so only checked, template-shaped code starts.
+  - The code reaches the session volume through `docker create` (network none) + `docker cp`. Every container and volume carries the `agentos.session` label; `teardown()` removes them and `leaked()` is the §14.1 leak check.
+  - Readiness: the container must still be running and listening on `MCP_PORT` (8080). A tool that crashes at start-up returns `start_failed` with its last log lines.
+  - The MCP client normalises results into `ToolCallResult`: the tool's error envelope keeps its code; arguments rejected by the input schema → `invalid_call`; `timeout`; `unreachable`. `check_listing` is the stage-7 smoke test.
+  - **Dev relay:** with `expose_on_host`, a relay container (broker code) publishes the tool's port on 127.0.0.1, so a harness running on the host can reach a tool that stays on the internal network. In the per-session setup, the harness sits on `sim_<sid>` and uses the in-network URL.
+  - Verified by `-m docker` tests: a known-good tool returns the right count from staging through MCP; inside the sandbox: uid 10001, read-only `/tool`, staging public API reachable, admin API and internet not; nothing left after teardown.
+  - Still to come with the Env Manager (I14): the broker's HTTP API on `agent_<sid>` and per-session `sim_<sid>` networks (the dev broker uses compose's `agentos_sim`).
 - **Optional on a Linux host:** `--runtime=runsc` (gVisor) for the tool sandbox. Docker Desktop doesn't offer it, and the profile above is enough for this threat model, which is a small model's mistakes, not an adversary.
 
 ### 14.3 Reproducibility
