@@ -515,6 +515,13 @@ if __name__ == "__main__":
 
 Small models write code best **one slot at a time** (`write_code {slot, content}`). The harness renders and re-checks after each slot.
 
+**As built** (`templates/server.py.j2`, `agentos/builder/template.py`):
+- The tool function's signature comes from `input_schema` (required parameters first; JSON types → Python hints; scalar defaults). Parameter names must be plain identifiers and must not clash with template names (`client`, `mcp`, ...).
+- The decorated tool calls `_run(...)`, which holds `tool_body`, and turns failures into the **error envelope** `{"error": {"code", "message", ...}}`: `ToolError(code, message)` raised by slot code → that code; `httpx.HTTPStatusError` → the API's own error code (or `http_<status>`) plus `status`; other `httpx` errors → `network_error`; any other exception → `internal_error`; a non-dict result → `bad_result`. The server never crashes on bad slot code.
+- MCP SDK 2.3.0 specifics: `MCPServer(name, version=...)`; host and port go to `run(transport="streamable-http", host="0.0.0.0", port=$MCP_PORT, stateless_http=True, json_response=True)`. Tool results arrive as JSON text in `content[0]` (no structured output); the test runner parses that.
+- **Re-check after each slot** (parse only, never executed on the host): each slot parses alone (`tool_body` as a function body), the rendered file parses, `imports_extra` holds only imports, `tool_body` returns or raises, slots don't redefine template names. Findings name the slot and the line inside it. Markdown fences and stray indentation are normalised. The S13 static checks (`check_slot`) plug in as a hook.
+- Known-good tools (ToolSpec + slots) live in `hidden/shopsim/tools/` (the start of the I11 reference set); a `docker` test loads one in the hardened sandbox under the real SDK.
+
 ### 13.4 Tests as data
 Small models write structured test cases more reliably than pytest code, so the Test Writer produces:
 ```python
