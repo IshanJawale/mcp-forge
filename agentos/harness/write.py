@@ -188,6 +188,9 @@ class WriteHarness:
             action = await session.next_action(messages, step)
             if action is None:
                 continue
+            if tool_run.tool and isinstance(getattr(action, "tool", None), str) and action.tool != tool_run.tool:
+                # One tool per run: a small model often renames it (even to an action name); act on the current one.
+                action = action.model_copy(update={"tool": tool_run.tool})
             try:
                 match action:
                     case GiveUp():
