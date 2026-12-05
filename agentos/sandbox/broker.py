@@ -127,11 +127,13 @@ def sandbox_profile(config: BrokerConfig) -> list[str]:
 
 class SandboxBroker:
     def __init__(self, config: BrokerConfig | None = None, *, docker: DockerRunner = docker_cli,
-                 checker: Checker | None = None, reset_staging: Callable[[], Awaitable[object]] | None = None) -> None:
+                 checker: Checker | None = None, reset_staging: Callable[[], Awaitable[object]] | None = None,
+                 staging_changes: Callable[[], Awaitable[dict[str, int] | None]] | None = None) -> None:
         self.config = config or BrokerConfig()
         self._docker = docker
         self._checker = checker
         self._reset_staging = reset_staging
+        self._staging_changes = staging_changes
 
     # ------------------------------------------------------------------ helpers
     async def _run(self, *args: str, timeout: float = 60.0, ok: bool = True) -> str:
@@ -225,6 +227,10 @@ class SandboxBroker:
         if self._reset_staging is None:
             raise BrokerError("no_staging", "this broker has no staging reset configured")
         await self._reset_staging()
+
+    async def staging_changes(self, session: str) -> dict[str, int] | None:
+        """Per-table counts of rows changed on staging since the last reset (counts only, no data)."""
+        return await self._staging_changes() if self._staging_changes is not None else None
 
     async def leaked(self, session: str) -> list[str]:
         """Containers and volumes still labelled with the session (PLAN §14.1 leak check)."""

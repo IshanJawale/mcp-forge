@@ -78,7 +78,7 @@ implementation of each, then build against the fakes until we integrate.
 | I3 | Corrections memory: evidence check, priority retrieval, per-version store ✅ | §12.2 | 0.5 | unit tests with recorded probe events |
 | I4 | Template `server.py.j2` + slot rendering + per-slot re-check ✅ | §13.3 | 0.75 | render the known-good tools |
 | I6 | Sandbox Broker (control plane: fixed profile, bundle volumes, staging reset, timeouts) + MCP client over streamable HTTP ✅ (core; HTTP API with I14) | §14.2 | 1.5 | a hand-written MCPServer tool runs against staging through the broker; the harness has no Docker access |
-| I7 | Tests-as-data runner + built-in harness tests (schema, fuzz, idempotency) + failure normalisation | §13.4 | 1.25 | the hidden reference tools must pass, and broken variants must fail |
+| I7 | Tests-as-data runner + built-in harness tests (schema, fuzz, idempotency) + failure normalisation ✅ | §13.4 | 1.25 | the hidden reference tools must pass, and broken variants must fail |
 | I9 | Repair mechanics: frozen tests/spec, slot patching, version bumps, attempt history | §13.6 | 0.5 | scripted repair sequences |
 | I10 | Prompts for the `builder`, `test_writer` and `debugger` archetypes (tuned with live runs on the laptop) | AGENT.md §4 | 0.5 | recorded 0.8B and 7–9B outputs |
 | I11 | Reference tool set for "tool validity" (hidden) | §18.3 | 0.5 | they pass the verifier |

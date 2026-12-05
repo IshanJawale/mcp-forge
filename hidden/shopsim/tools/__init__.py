@@ -83,3 +83,30 @@ return {"count": sum(1 for _ in iter_cursor("/customers", params))}
 )
 
 KNOWN_GOOD = {"count_customers": COUNT_CUSTOMERS}
+
+# ---------------------------------------------------------------------- test cases and broken variants (I7)
+# Cases a good Test Writer should produce for count_customers on ShopSim seed 42, v1.
+CASES = {
+    "count_customers": [
+        {"name": "platinum_maharashtra", "args": {"tier": "PLATINUM", "state": "MH"},
+         "expect": {"kind": "count", "path": "count", "op": "==", "value": 13}},
+        {"name": "all_customers_paginated", "args": {}, "expect": {"kind": "count", "path": "count", "op": "==", "value": 520}},
+        {"name": "lower_case_tier_rejected", "args": {"tier": "platinum"}, "expect": {"kind": "error", "code": "invalid_input"}},
+    ],
+}
+
+# Plausible agent mistakes; each must fail at least the named test(s).
+BROKEN = {
+    "no_pagination": ({"request_logic": REQUEST.replace('        params["cursor"] = page["next_cursor"]',
+                                                         '        return')}, {"all_customers_paginated"}),
+    "ignores_state_filter": ({"tool_body": '''
+params = {"tier": tier} if tier else {}
+if tier and tier != tier.upper():
+    raise ToolError("invalid_input", "tier is case-sensitive: use upper case, e.g. PLATINUM")
+return {"count": sum(1 for _ in iter_cursor("/customers", params))}
+'''}, {"platinum_maharashtra"}),
+    "returns_a_list": ({"tool_body": '''
+params = {k: v for k, v in {"tier": tier, "state": state}.items() if v}
+return [c["id"] for c in iter_cursor("/customers", params)]
+'''}, {"platinum_maharashtra", "builtin_schema_0", "builtin_fuzz"}),
+}

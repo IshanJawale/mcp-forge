@@ -15,6 +15,7 @@ from agentos.env.simenv import (
     expected_snapshot_hash,
     snapshot_hash,
 )
+from agentos.env.staging import StagingHooks, table_changes
 
-__all__ = ["AppStats", "CleanStart", "ProbeResult", "ResetResult", "SimEnv", "SimEnvError", "Snapshot", "Verifier",
-           "expected_snapshot_hash", "snapshot_hash"]
+__all__ = ["AppStats", "CleanStart", "ProbeResult", "ResetResult", "SimEnv", "SimEnvError", "Snapshot", "StagingHooks", "Verifier",
+           "expected_snapshot_hash", "snapshot_hash", "table_changes"]
