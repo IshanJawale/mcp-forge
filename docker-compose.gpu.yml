@@ -7,6 +7,8 @@
 #
 # Then run the agent with the matching config/models.yaml entry: --model builder-small | builder-large.
 
+# --load-mode none (no mmap): read the GGUF into memory once instead of memory-mapping it from the Windows bind mount.
+# With mmap the 9B profile crashed the WSL VM (virtual machine check) in 3/3 recording sessions (PLAN §15.1).
 x-llama-gpu: &llama-gpu
   # llama.cpp server-cuda, built with CUDA 12.8.1 (supports Blackwell / sm_120). Pinned by digest.
   image: ${AGENTOS_LLAMA_CUDA_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:e401af28fa80f68225d6190cec7e7d4c2743bb14cbfa0ec201a36abf12a4a620}
@@ -27,10 +29,10 @@ services:
               "--ctx-size", "${AGENTOS_BUILDER_CTX:?}", "--parallel", "${AGENTOS_BUILDER_SLOTS:?}",
               "--n-gpu-layers", "999", "--flash-attn", "on",
               "--cache-type-k", "${AGENTOS_KV_TYPE:?}", "--cache-type-v", "${AGENTOS_KV_TYPE:?}",
-              "--reasoning", "off"]
+              "--reasoning", "off", "--load-mode", "none"]
 
   llm-decider:
     <<: *llama-gpu
     command: ["--model", "/models/model.gguf", "--alias", "llm-decider",
               "--host", "0.0.0.0", "--port", "8080", "--ctx-size", "8192", "--parallel", "1",
-              "--n-gpu-layers", "${AGENTOS_DECIDER_GPU_LAYERS:?}"]
+              "--n-gpu-layers", "${AGENTOS_DECIDER_GPU_LAYERS:?}", "--load-mode", "none"]
