@@ -14,7 +14,7 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 
 | Who | Next up | Why it's first |
 |---|---|---|
-| Ishan | I7 → I9 (the real Workbench), then I14 Env Manager | M2 (week 6) needs a tool built, tested and repaired in the sandbox |
+| Ishan | I9 (repair mechanics), then I14 Env Manager | M2 (week 6) needs a tool built, tested and repaired in the sandbox |
 | Soham | S3–S6: full action union + grammars, agent loop, context manager, guards | the real harness for M1; builds against the fakes |
 | Soham | `check_slot` + `Registry` interfaces (S13, S14) | contract due by week 3 |
 | Both | Decide the open questions on PR #10 (FactorySim) | blocks the demo-app plan |
@@ -58,7 +58,7 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | I3 | Corrections memory: evidence check, priority retrieval, per-version store | ✅ | PR #13. Grounded, deterministic check (PLAN §12.2); per-version store; export/load for carry-over. Harness: wrap the bus sink in `EvidenceLog`, pass `evidence=log.get` |
 | I4 | Tool template `server.py.j2` + slot rendering + per-slot re-check | ✅ | PR #14. Error envelope, signature from `input_schema`, slot-level findings; verified under MCP SDK 2.3.0 in the sandbox (PLAN §13.3) |
 | I6 | Sandbox Broker + MCP client (streamable HTTP) | ✅ | PR #15. Renders + re-checks bundles itself, fixed hardened profile, session labels + leak check, dev relay; known-good tool returns 13 from staging through MCP; isolation tested. Broker HTTP API + per-session networks come with I14 |
-| I7 | Tests-as-data runner + built-in tests + failure normalisation | ⏳ | |
+| I7 | Tests-as-data runner + built-in tests + failure normalisation | ✅ | PR #16. Known-good tool 7/7 on staging; 3 broken variants fail the right tests; staging resets + change counts through the broker |
 | I9 | Repair mechanics: frozen tests/spec, slot patching, version bumps | ⏳ | `ToolLedger` already enforces the rules (PR #2) |
 | I10 | Prompts: `builder`, `test_writer`, `debugger` | ⏳ | tuned with live runs on the laptop |
 | I11 | Hidden reference tool set ("tool validity") | 🟡 | started: `hidden/shopsim/tools/` has `count_customers` (PR #14) |

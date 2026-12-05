@@ -536,6 +536,21 @@ class TestCase(BaseModel):
 ```
 The harness runs each case: reset staging → call the tool over MCP in the sandbox → evaluate the expectation. Built-in **harness tests** always run too: schema conformance, a no-crash fuzz test from the input schema, and idempotency (where writes are involved).
 
+**As built** (`agentos/builder/runner.py`, TEAM I7):
+- **Order of a run:**
+  1. static checks (the template re-check plus the S13 hook); on a finding, nothing starts;
+  2. the broker starts the tool;
+  3. `builtin_mcp_smoke`: the listing must match the spec;
+  4. every case, each from a freshly reset staging;
+  5. `builtin_schema_<i>`: each spec example must return a result that matches `output_schema` (shallow check: type, required keys, property types);
+  6. `builtin_fuzz`: deterministic edge inputs from `input_schema` (empty, 500 characters, unicode/quotes, negatives, wrong types). An error envelope or a rejected call is fine; `internal_error`, `bad_result`, `timeout` and `unreachable` are crashes;
+  7. `builtin_idempotency`: only for tools that call a non-GET endpoint other than `/auth/*`;
+  8. the tool is stopped, always.
+- **Idempotency** compares the per-table counts of changed staging rows after one call and after two, each from a fresh reset. The harness gets counts, never rows (`agentos/env/staging.py`, through the broker).
+- **Suite timeout:** 120 s. Unfinished cases fail with "suite timed out".
+- **Normalised failures**, one line each, e.g. `FAIL all_customers_paginated: expected count == 520, got 50`.
+- **Verified by `-m docker` tests against staging:** the known-good `count_customers` passes 7/7. Its broken variants in `hidden/shopsim/tools`: `no_pagination` (got 50), `ignores_state_filter` (got 34) and `returns_a_list` (`bad_result`) each fail the right test.
+
 ### 13.5 Static checks
 `ruff` (syntax/lint); an AST import allowlist (`httpx`, `json`, `time`, `datetime`, `re`, `math`, `typing`, `pydantic`, `mcp`); banned calls (`eval`, `exec`, `subprocess`, `os.system`, `socket`, `open` for writing, `__import__`); `bandit` medium+.
 
