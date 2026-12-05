@@ -8,6 +8,7 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, Field, ValidationError
 
+from agentos.controller import BudgetLeft, Controller, ControllerState, Decider, ErrorCategory, ObjectiveLevel
 from agentos.events import EventBus
 from agentos.harness.shop_probe import ProbeError
 from agentos.llm import CompletionClient, LLMError, Message
@@ -51,7 +52,7 @@ class RunStopped(RuntimeError):
 class LeadSession:
     def __init__(
         self, model: CompletionClient, docs: DocsIndex, probe: Probe, events: EventBus, budget: RunBudget,
-        *, mode: Literal["read_only", "write"],
+        *, mode: Literal["read_only", "write"], decider: Decider | None = None,
     ) -> None:
         self.model = model
         self.docs = docs
@@ -59,19 +60,26 @@ class LeadSession:
         self.events = events
         self.budget = budget
         self.mode = mode
+        self.controller = Controller(events, decider)
         self.phase = Phase.RESEARCH
         self.knowledge: dict[str, Chunk] = {}
         self.notes: deque[str] = deque(maxlen=12)
         self.recent: deque[str] = deque(maxlen=8)
         self.repeats: Counter[str] = Counter()
         self.probes = self.tokens = self.parse_failures = 0
+        self.steps_used = self.repair_count = 0
+        self.test_pass_ratio: float | None = None
+        self.objective_level: ObjectiveLevel | None = None
+        self.error_categories: deque[ErrorCategory] = deque(maxlen=3)
 
-    def start(self, objective_id: str) -> None:
+    def start(self, objective_id: str, level: ObjectiveLevel | None = None) -> None:
+        self.objective_level = level
         self.events.emit("session.started", phase=self.phase, payload={
             "objective_id": objective_id, "mode": self.mode, "budget": self.budget.model_dump(),
         })
 
     async def next_action(self, messages: list[Message], step: int) -> Action | SpawnDebugger | None:
+        self.steps_used = step + 1
         allow_give_up = step * 2 >= self.budget.steps
         if self.mode == "write":
             schema = write_action_schema(self.phase, allow_give_up=allow_give_up)
@@ -83,6 +91,7 @@ class LeadSession:
             raise RunStopped("gave_up", str(exc)) from exc
         self.tokens += response.completion_tokens if response.completion_tokens is not None else len(response.text)
         if self.tokens > self.budget.generated_tokens:
+            await self.controller.choose(self.controller_state(), "D4", ("give_up",))
             raise RunStopped("budget_exhausted", "Generated token budget exhausted")
         try:
             if self.mode == "write":
@@ -91,7 +100,10 @@ class LeadSession:
                 action = parse_action(response.text, self.phase, allow_give_up=allow_give_up, read_only=True)
         except ValidationError as exc:
             self.parse_failures += 1
+            self.error_categories.append("invalid_action")
             self.reject(exc.errors(include_input=False)[0]["msg"])
+            options = ("give_up",) if self.parse_failures >= 3 else ("continue",)
+            await self.controller.choose(self.controller_state(), "D4", options)
             if self.parse_failures >= 3:
                 raise RunStopped("gave_up", "Three consecutive invalid model actions") from exc
             return None
@@ -102,17 +114,21 @@ class LeadSession:
         signature = json.dumps(payload, sort_keys=True)
         self.repeats[signature] += 1
         if self.repeats[signature] >= 3:
+            self.error_categories.append("repetition")
             self.reject("This action has already been tried twice. Try a different action.")
+            await self.controller.choose(self.controller_state(), "D4", ("continue",))
             return None
         return action
 
     async def observe_probe(self, action: ApiProbe) -> bool:
         if self.probes >= self.budget.probes:
+            await self.controller.choose(self.controller_state(), "D4", ("give_up",))
             raise RunStopped("budget_exhausted", "Public GET budget exhausted")
         self.probes += 1
         try:
             observation = await self.probe.get(action.path, action.params)
         except ProbeError as exc:
+            self.error_categories.append("probe")
             self.reject(str(exc))
             return False
         event = self.events.emit("api.probe", phase=self.phase, payload={
@@ -125,39 +141,44 @@ class LeadSession:
         self.recent.append(
             f"event:{event.seq} GET {action.path} {json.dumps(action.params)} {json.dumps(preview)[:800]}"
         )
-        return 200 <= observation["status"] < 300
+        success = 200 <= observation["status"] < 300
+        if not success:
+            self.error_categories.append("probe")
+        return success
 
-    def observe_research(self, action: Action | SpawnDebugger) -> None:
+    def observe_research(self, action: Action | SpawnDebugger) -> bool:
+        """Record research actions. Only a successful public docs retrieval returns true."""
         if isinstance(action, Note):
             self.events.emit("note.added", phase=self.phase, payload={"text": action.text, "sources": action.sources})
             if self.mode == "write":
                 self.notes.append(f"{action.text} ({', '.join(action.sources)})")
             else:
                 self.recent.append(f"Note: {action.text}")
-            return
+            return False
         if isinstance(action, ProposeDocCorrection):
             self._observe_correction(action)
-            return
+            return False
         if isinstance(action, SearchDocs):
             try:
                 chunks = self.docs.search(action.query, min(action.k, 3))
             except DocsError as exc:
                 self.reject(exc.message)
-                return
+                return False
         elif isinstance(action, ReadDoc):
             try:
                 chunks = [self.docs.read(action.chunk_id)]
             except DocsError as exc:
                 self.reject(exc.message)
-                return
+                return False
         else:
             self.reject("Action unavailable in this harness.")
-            return
+            return False
         for chunk in chunks:
             self._remember(chunk)
         ids = [chunk.chunk_id for chunk in chunks]
         self.events.emit("docs.retrieved", phase=self.phase, payload={"chunk_ids": ids, "action": action.type})
         self.recent.append(f"Docs retrieved: {', '.join(ids) if ids else 'no matches'}")
+        return bool(chunks)
 
     def _remember(self, chunk: Chunk) -> None:
         self.knowledge.pop(chunk.chunk_id, None)
@@ -176,10 +197,26 @@ class LeadSession:
 
     def transition(self, after: Phase, reason: str) -> None:
         payload = {"previous": self.phase.value, "next": after.value, "reason": reason}
-        self.events.emit("decision.made", phase=self.phase, payload={"decision": "D2", **payload})
+        self.controller.transition(self.controller_state(), after, reason)
         self.phase = after
         self.repeats.clear()
         self.events.emit("phase.changed", phase=self.phase, payload=payload)
+
+    def controller_state(self) -> ControllerState:
+        return ControllerState(
+            phase=self.phase,
+            steps_used=self.steps_used,
+            budget_left=BudgetLeft(
+                steps=max(0, self.budget.steps - self.steps_used),
+                generated_tokens=max(0, self.budget.generated_tokens - self.tokens),
+                probes=max(0, self.budget.probes - self.probes),
+            ),
+            last_observations=tuple(list(self.recent)[-3:]),
+            test_pass_ratio=self.test_pass_ratio,
+            error_categories=tuple(self.error_categories),
+            repair_count=self.repair_count,
+            objective_level_guess=self.objective_level,
+        )
 
     def reject(self, reason: str) -> None:
         self.events.emit("action.rejected", phase=self.phase, payload={"reason": reason})

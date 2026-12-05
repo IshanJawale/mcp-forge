@@ -219,3 +219,38 @@ def test_write_cli_requires_a_session_broker(tmp_path, monkeypatch, capsys):
         main()
     assert "Write objectives require the isolated session broker" in capsys.readouterr().err
     assert not list(tmp_path.iterdir())
+
+
+def test_controller_requires_a_docs_lookup_before_repairing_an_api_mismatch():
+    wb = FakeWorkbench(test_reports={TOOL: [
+        fail_report("count_all", "unknown parameter: refund reason"),
+        pass_report("eligible", "repeatable", "count_all"),
+    ]})
+    patch = {"type": "write_code", "tool": TOOL, "slot": "tool_body", "content": "return {'refunded': 2}"}
+    _, events = run_script([
+        *build_actions(), patch,
+        {"type": "search_docs", "query": "refunds and idempotency"}, patch,
+        {"type": "start_tests"}, {"type": "run_tests", "tool": TOOL},
+    ], wb)
+    choices = [e.payload["choice"] for e in events if e.type == "decision.made" and e.payload["decision"] == "D3"]
+    assert choices == ["re_research"]
+    assert any("Retrieve documentation" in e.payload["reason"] for e in events if e.type == "action.rejected")
+    assert [report.version for report in wb.history(TOOL)] == ["0.1.0", "0.1.1"]
+
+
+def test_decision_model_can_stop_before_live_execution_at_a_checkpoint():
+    class StopDecider:
+        async def decide(self, state, decision_id, options):
+            from agentos.controller import Decision
+
+            assert decision_id == "D4"
+            assert state.steps_used == 10 and options == ("continue", "give_up")
+            return Decision(decision="give_up", confidence=0.9, reason="No useful research remains")
+
+    actions = [{"type": "note", "text": f"Research note {step}", "sources": []} for step in range(10)]
+    wb = FakeWorkbench()
+    outcome, events = run_script(actions, wb, budget=WriteBudget(steps=20), decider=StopDecider())
+    assert outcome.status == "gave_up"
+    assert outcome.summary == "No useful research remains"
+    assert wb.calls == []
+    assert any(e.type == "decision.made" and e.payload["choice"] == "give_up" for e in events)

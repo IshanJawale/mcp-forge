@@ -429,6 +429,13 @@ Output schema for every decision: `{decision: <enum>, confidence: 0–1, reason:
 
 **Inputs** are a compact state summary: phase, step/budget used, last 3 observations normalised, test pass ratio, error categories so far, repair count.
 
+The lead logs the serialized state, legal options, selected action, source, and any fallback in
+each decision event. The write CLI can select a local controller with `--decision-model decider`.
+Hard phase gates still choose legal transitions. The active controller can require another docs
+lookup after a failed staging test or stop at a write checkpoint once half the step budget is used.
+The state uses a conservative 512-byte JSON limit. Subagent decisions and model escalation
+will use the same interface when those workflows are available.
+
 ### 11.2 Rule-based baseline
 Hand-written rules for the same decision points. Examples: start research subagents if the objective mentions ≥2 entities; on a test failure that contains HTTP 4xx do `re_research`, on an assertion failure do `repair`; give up when the budget is exhausted. Comparing the two answers RQ4.
 

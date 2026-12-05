@@ -6,12 +6,13 @@ import asyncio
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Literal, NoReturn
 from uuid import UUID
 
 from pydantic import BaseModel, Field, JsonValue
 
 from agentos.builder.workbench import REQUIRED_SLOTS, Workbench, WorkbenchError
+from agentos.controller import Decider, ErrorCategory, ObjectiveLevel
 from agentos.events import EventBus
 from agentos.harness.context import ContextLimits, write_messages
 from agentos.harness.session import LeadSession, Probe, RunBudget, RunStopped
@@ -33,13 +34,14 @@ from agentos.schemas.actions import (
     WriteTests,
 )
 from agentos.schemas.results import RunOutcome
-from agentos.schemas.tools import RegisteredTool, SlotName, TestCase, ToolState
+from agentos.schemas.tools import RegisteredTool, SlotName, TestCase, TestReport, ToolState
 
 
 class ActionObjective(BaseModel):
     id: str
     task: str
     kind: Literal["action"] = "action"
+    level: ObjectiveLevel | None = None
 
 
 class WriteBudget(RunBudget):
@@ -60,6 +62,7 @@ class _ToolRun:
     artifact_events: list[UUID] = field(default_factory=list)
     failed_attempts: list[str] = field(default_factory=list)
     changed_since_test: bool = False
+    research_before_repair: bool = False
     registered: RegisteredTool | None = None
 
     @property
@@ -80,6 +83,8 @@ def _context(
     limits: ContextLimits,
 ) -> list[Message]:
     instruction = _PHASE_PROMPTS[session.phase]
+    if session.phase == Phase.REPAIR and tool_run.research_before_repair:
+        instruction = "Retrieve public documentation about the staging failure before patching the code. " + instruction
     system = f"{_LEAD_PROMPT.rstrip()}\nPhase: {session.phase.value}. {instruction}"
     artifacts = []
     if tool_run.tool:
@@ -109,6 +114,7 @@ class WriteHarness:
         self, model: CompletionClient, docs: DocsIndex, probe: Probe, workbench: Workbench,
         events: EventBus, budget: WriteBudget | None = None, *, registry: Registry | None = None,
         model_name: str | None = None, run_config: dict[str, JsonValue] | None = None,
+        decider: Decider | None = None,
     ) -> None:
         self._model = model
         self._docs = docs
@@ -119,11 +125,13 @@ class WriteHarness:
         self._registry = registry
         self._model_name = model_name or type(model).__name__
         self._run_config = {**(run_config or {}), "budget": self._budget.model_dump(mode="json")}
+        self._decider = decider
 
     async def run(self, objective: ActionObjective) -> RunOutcome:
-        session = LeadSession(self._model, self._docs, self._probe, self._events, self._budget, mode="write")
+        session = LeadSession(self._model, self._docs, self._probe, self._events, self._budget, mode="write",
+                              decider=self._decider)
         tool_run = _ToolRun()
-        session.start(objective.id)
+        session.start(objective.id, objective.level)
         try:
             async with asyncio.timeout(self._budget.time_s):
                 return await self._run(objective, session, tool_run)
@@ -137,6 +145,11 @@ class WriteHarness:
 
     async def _run(self, objective: ActionObjective, session: LeadSession, tool_run: _ToolRun) -> RunOutcome:
         for step in range(self._budget.steps):
+            if step and step % 10 == 0 and session.phase not in (Phase.EXECUTE, Phase.SELF_CHECK, Phase.SUBMIT):
+                options = ("continue", "give_up") if step * 2 >= self._budget.steps else ("continue",)
+                decision = await session.controller.choose(session.controller_state(), "D4", options)
+                if decision.decision == "give_up":
+                    return session.finish("gave_up", decision.reason, tools_built=tool_run.built)
             messages = _context(objective, session, self._workbench, tool_run, step, self._budget.context)
             action = await session.next_action(messages, step)
             if action is None:
@@ -166,6 +179,9 @@ class WriteHarness:
                         session.transition(Phase.BUILD, "Stored the tool specification")
                     case WriteCode():
                         self._check_tool(action.tool, tool_run)
+                        if tool_run.research_before_repair:
+                            session.reject("Retrieve documentation about the staging failure before patching.")
+                            continue
                         await self._write_slot(action, session, tool_run)
                     case WriteTests():
                         self._check_tool(action.tool, tool_run)
@@ -200,7 +216,8 @@ class WriteHarness:
                             self_check=action.self_check,
                         )
                     case _:
-                        session.observe_research(action)
+                        if session.observe_research(action):
+                            tool_run.research_before_repair = False
             except WorkbenchError as exc:
                 if exc.code == "repair_limit":
                     raise RunStopped("budget_exhausted", exc.message) from exc
@@ -221,6 +238,7 @@ class WriteHarness:
             return
         previous = self._workbench.state(action.tool).version
         result = await self._workbench.write_slot(action.tool, action.slot, action.content)
+        session.repair_count = self._workbench.state(action.tool).repairs
         tool_run.slots[action.slot] = action.content
         tool_run.changed_since_test = True
         session.repeats.clear()
@@ -267,12 +285,18 @@ class WriteHarness:
                 event_ids=[*tool_run.artifact_events, event.event_id],
             ))
         session.recent.append(report.summary()[:800])
+        session.test_pass_ratio = report.passed_count / report.total if report.total else None
         if report.passed:
             session.transition(Phase.REGISTER, "The current tool version passed staging tests")
             return
         tool_run.failed_attempts.append(report.summary()[:800])
-        if self._workbench.state(tool).repairs >= self._budget.repairs:
+        session.error_categories.append(_failure_category(report))
+        if session.repair_count >= self._budget.repairs:
+            await session.controller.choose(session.controller_state(), "D4", ("give_up",))
             raise RunStopped("budget_exhausted", "Repair budget exhausted after a failing staging test")
+        options = ("repair", "re_research") if report.static_ok else ("repair",)
+        decision = await session.controller.choose(session.controller_state(), "D3", options)
+        tool_run.research_before_repair = decision.decision == "re_research"
         session.transition(Phase.REPAIR, "A staging test failed")
 
     async def _register(self, tool: str, session: LeadSession, tool_run: _ToolRun) -> None:
@@ -294,12 +318,32 @@ class WriteHarness:
         try:
             result = await self._workbench.call_tool(action.tool, action.args, target="live")
         except WorkbenchError as exc:
-            raise RunStopped("gave_up", f"Live call failed: {exc.code}. Check live state before retrying.") from exc
+            await _stop_after_live_failure(session, f"Live call failed: {exc.code}.")
         self._events.emit("tool.result", phase=session.phase, payload=result.model_dump(mode="json"))
         if (result.tool, result.version, result.target) != (registered.tool, registered.version, "live"):
-            raise RunStopped("gave_up", "Live result does not match the registered tool. Check live state before retrying.")
+            await _stop_after_live_failure(session, "Live result does not match the registered tool.")
         if not result.ok:
             code = result.error.code if result.error else "unknown"
-            raise RunStopped("gave_up", f"Live call failed: {code}. Check live state before retrying.")
+            await _stop_after_live_failure(session, f"Live call failed: {code}.")
         session.recent.append(f"Live tool result: {json.dumps(result.data)[:750]}")
         session.transition(Phase.SELF_CHECK, "The registered tool returned a successful live result")
+
+
+async def _stop_after_live_failure(session: LeadSession, reason: str) -> NoReturn:
+    session.error_categories.append("runtime")
+    session.recent.append(reason)
+    await session.controller.choose(session.controller_state(), "D4", ("give_up",))
+    raise RunStopped("gave_up", f"{reason} Check live state before retrying.")
+
+
+def _failure_category(report: TestReport) -> ErrorCategory:
+    if not report.static_ok:
+        return "static"
+    messages = " ".join(result.message.lower() for result in report.results if not result.passed)
+    if any(term in messages for term in ("unknown_field", "unknown_param", "unknown field", "unknown parameter")):
+        return "api_mismatch"
+    if any(term in messages for term in ("token_expired", "invalid_token", "http_401")):
+        return "auth"
+    if "rate_limit" in messages or "http_429" in messages:
+        return "rate_limit"
+    return "assertion"

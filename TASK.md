@@ -81,7 +81,7 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | S6 | Parser, repair prompts, guards, `api_probe` (GET-only) | 🟡 | Single-lead guards cover invalid replies, repetition, budgets, frozen repairs and live execution |
 | S7 | Lead + `researcher` prompts | 🟡 | read-only prompts exist; tune with I16 recordings (2 of 3 objectives run out of budget) |
 | S8 | Subagent manager | ⏳ | |
-| S9 | Controller: rules + Decision LLM behind a `Decider` interface, decision logging | ⏳ | log the full `ControllerState` (≤ 512 tokens) for I17 (PR #9) |
+| S9 | Controller: rules + Decision LLM behind a `Decider` interface, decision logging | 🟡 | Bounded decision traces, legal phase transitions, repair vs. doc research, and stop checkpoints are wired. Subagent decisions, model escalation, and experiment config wiring are pending. |
 | S10 | Naive ReAct baseline | ⏳ | |
 | S11 | Control API (FastAPI + SSE, record/replay) | ⏳ | against `FakeEnvManager` |
 | S12 | Frontend (Next.js) | 🟡 | FactorySim M4 fixture replay follows the proposal in `alternative.md`. The Control API and simulator projector feed are pending. |
@@ -106,4 +106,4 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | PR #10: rename to FORGE (decided) + FactorySim demo app (6 open questions in `alternative.md` §11) | ⏳ needs both | Ishan + Soham |
 | `poster/` (FORGE poster sources + renders) not committed | ⏳ commit sources, ignore `poster/out/` | Ishan |
 | Delete the merged `soham/read-only-harness` branch | ⏳ | Soham |
-| PR #9 asks for S9: `Decider` interface + full `ControllerState` logging | ⏳ | Soham |
+| PR #9 asks for S9: `Decider` interface + full `ControllerState` logging | 🟡 Interface and lead decision traces are implemented. Grid capture is pending. | Soham |

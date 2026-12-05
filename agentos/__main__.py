@@ -15,6 +15,7 @@ from pydantic import ValidationError
 
 from agentos.builder.sandboxed import SandboxWorkbench
 from agentos.builder.static_checks import check_slot
+from agentos.controller import LLMDecider
 from agentos.events import EventBus, JsonlSink
 from agentos.harness.readonly import AnswerObjective, ReadOnlyHarness
 from agentos.harness.shop_probe import ShopProbe
@@ -61,6 +62,11 @@ async def _run(args: argparse.Namespace) -> int:
     config = ModelsConfig.load(args.models)
     if args.model not in config.models:
         raise ValueError(f"Model key is absent from {args.models}: {args.model}")
+    if args.decision_model is not None:
+        if not isinstance(objective, ActionObjective):
+            raise ValueError("The decision model is available for write objectives")
+        if args.decision_model not in config.models:
+            raise ValueError(f"Decision model key is absent from {args.models}: {args.decision_model}")
     session = uuid4()
     log = args.log_dir / f"{session}.jsonl"
     workbench = None
@@ -80,6 +86,8 @@ async def _run(args: argparse.Namespace) -> int:
     evidence = EvidenceLog(JsonlSink(log))
     events = EventBus(session, evidence)
     llm = LLMClient(config, args.model, events=events)
+    decider = (LLMDecider(LLMClient(config, args.decision_model, events=events, agent_id="controller"))
+               if args.decision_model else None)
     async with httpx.AsyncClient(base_url=args.app_url, trust_env=False, timeout=10) as http:
         probe = ShopProbe(http, SimAppConfig(version=args.version))
         docs = (HybridDocs(evidence=evidence.get, version=args.version) if args.docs == "hybrid"
@@ -90,7 +98,8 @@ async def _run(args: argparse.Namespace) -> int:
             assert workbench is not None and registry_path is not None
             outcome = await WriteHarness(
                 llm, docs, probe, workbench, events, registry=Registry(registry_path), model_name=args.model,
-                run_config={"docs": args.docs, "app_version": args.version},
+                run_config={"docs": args.docs, "app_version": args.version, "decision_model": args.decision_model},
+                decider=decider,
             ).run(objective)
     print(json.dumps({
         "objective": objective.id,
@@ -113,6 +122,7 @@ def main() -> int:
     run.add_argument("--version", choices=["v1", "v2"], default="v1")
     run.add_argument("--models", type=Path, default=ROOT / "config/models.yaml")
     run.add_argument("--model", default="builder-small")
+    run.add_argument("--decision-model", help="Optional local model key for write-workflow decisions")
     run.add_argument("--docs", choices=["hybrid", "fake"], default="hybrid",
                      help="hybrid = BM25 + bge-small + RRF (PLAN §12.1); fake = keyword overlap")
     run.add_argument("--log-dir", type=Path, default=Path("data/runs"))

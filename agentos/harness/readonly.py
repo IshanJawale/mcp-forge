@@ -9,6 +9,7 @@ from typing import Literal
 
 from pydantic import BaseModel, TypeAdapter, ValidationError, field_validator
 
+from agentos.controller import ObjectiveLevel
 from agentos.events import EventBus
 from agentos.harness.session import LeadSession, Probe, RunStopped
 from agentos.harness.session import RunBudget as RunBudget
@@ -28,6 +29,7 @@ class AnswerObjective(BaseModel):
     id: str
     task: str
     kind: Literal["answer"] = "answer"
+    level: ObjectiveLevel | None = None
     answer_schema: dict
 
     @field_validator("answer_schema")
@@ -106,7 +108,7 @@ class ReadOnlyHarness:
 
     async def run(self, objective: AnswerObjective) -> RunOutcome:
         session = LeadSession(self._model, self._docs, self._probe, self._events, self._budget, mode="read_only")
-        session.start(objective.id)
+        session.start(objective.id, objective.level)
         try:
             async with asyncio.timeout(self._budget.time_s):
                 return await self._run(objective, session)
