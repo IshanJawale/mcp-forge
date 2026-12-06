@@ -25,7 +25,7 @@ FactorySim is the live demo app (PLAN §17.6). The Control Centre drives **real,
   - Before a run, the clock is stopped and staging is synced to live. During a run, `env.twin` events go into the session log.
 - **Launcher** (`experiments/control.py`): runs the objective in the isolated harness, settles the plant, then calls the hidden verifier. `--replay-demo` plays recordings (`tests/fixtures/llm/manifest.json`), and `env.twin` events animate the plant.
 - **Frontend, two independent surfaces** (same `dashboard/` code, separate servers and build dirs):
-  - **FORGE Mission Control** `:3100` (`npm run dev -- -p 3100`), route `/`: `app/mission/`. Factory and Intelligence views share one chat/session/event stream (`use-mission.ts`); `model.ts` derives intel graph, Tool Forge state, diffs and the incident beat purely from real events (tests in `tests/mission.test.ts`). Tool Forge opens by itself on the first `tool.spec_written`. Presentation mode (fullscreen, camera on the failed machine, optional warning sound, before/after summary, keys Space/V/F/Esc). `Preview run` plays labelled synthetic events (`preview.ts`) for rehearsal; real runs never use it.
+  - **FORGE Mission Control** `:3100` (`npm run dev -- -p 3100`), route `/`: `app/mission/`. The agent side only: a chat, and under each request the run as a step stream, one line per step (docs scanned, subagents launched and what they found, the MCP tool designed and what it is for, each slot written with its static check, sandbox test results with the failing test and why, repairs, rejected actions, live calls, the verifier verdict). `steps.ts` derives the lines purely from real events (tests in `tests/steps.test.ts`); click a line for details. It never draws or polls the plant: the plant is a separate app in its own isolated environment, and `/plant` and `/factory` on :3100 redirect to :3200 (`FORGE_PLANT_URL`).
   - **FactorySim Plant Operations** `:3200` (`npm run dev:plant -- -p 3200`), route `/plant`: the application alone (machines, clock, fault injection, alarms). Uses only `/control/factory/*` and `/environments`; no agent/session/chat code.
   - Old combined UI kept at `/factory`; also `/operator` (ShopSim), `/replay`.
 
@@ -63,10 +63,9 @@ One session per environment: tear down and launch again for another run.
 - Shared contract: `AgentRequest.provider` (agentos/env/manager.py) is new. Soham: `FakeEnvManager` just stores it.
 
 ## 4. Mission Control: remaining integration
-- No LLM-judge events exist in the backend; the node is a labelled ghost. Wire it when a judge emits events.
-- Decision controller shows `source` per decision (rules today, LLM later).
-- Replay recordings are failed 4B runs (budget_exhausted); a successful live recording would make the best demo. Preview shows the full success path, clearly labelled synthetic.
-- Presentation summary "before" is the plant snapshot at session start.
+- No LLM-judge events exist in the backend yet; when a judge emits events, add a line kind for them in `steps.ts`.
+- Routine `continue` decisions are hidden from the step stream; other decisions show with their `source` (rules today, LLM later).
+- Replay recordings are failed 4B runs (budget_exhausted); a successful live recording would make the best demo.
 
 ## 5. Next
 - A live 4B (`builder-medium`) run on `factorysim-recover-m2-overheat`, recorded into the replay manifest.

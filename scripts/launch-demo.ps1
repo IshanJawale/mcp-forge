@@ -142,7 +142,7 @@ Wait-Http "http://localhost:$($Ports.plant)"   "Plant Operations (factory)" 120
 Write-Host @"
 
 FORGE demo is up
-  Agent dashboard    http://localhost:$($Ports.mission)   (Mission Control: chat, Intelligence, Tool Forge, Presentation)
+  Agent dashboard    http://localhost:$($Ports.mission)   (Mission Control: agent chat + live step stream)
   Factory dashboard  http://localhost:$($Ports.plant)   (FactorySim Plant Operations, 3D)
   Control API        http://127.0.0.1:$($Ports.control)
   Logs               $Logs
