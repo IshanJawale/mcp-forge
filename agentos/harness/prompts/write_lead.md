@@ -7,7 +7,7 @@ First learn the app. Search the docs: {"type": "search_docs", "query": "<what yo
 
 ## SPEC
 
-Use write_spec for one tool that does the whole objective in one call. Provide JSON Schemas for input and output, the documented endpoints it uses, and two examples.
+Use write_spec for one tool that does the whole objective in one call. Provide JSON Schemas for input and output, the documented endpoints it uses, and two examples. Keep it short: one-line descriptions, example args only, no copied doc text.
 
 ## BUILD
 

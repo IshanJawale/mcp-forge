@@ -102,3 +102,58 @@ def test_a_static_finding_on_the_other_slot_is_not_this_slots_problem():
 
     outcome = asyncio.run(write_slot(FakeLLM([fenced(AUTH)]), SPEC, None, "auth_logic", {}, check=other))
     assert outcome.ok and outcome.attempts == 1
+
+
+def _run_lead(replace_with, extra_reply=None, insert_after=None):
+    actions = build_actions()
+    index = next(i for i, a in enumerate(actions) if a["type"] == "write_code")
+    actions[index:index + 1] = replace_with
+    script = [LLMResult(text=json.dumps(a), model="lead", completion_tokens=1) for a in actions]
+    if extra_reply is not None:
+        script.insert(index + (insert_after or 0) + 1, extra_reply)
+    script += [LLMResult(text=json.dumps(a), model="lead", completion_tokens=1) for a in (
+        {"type": "register_tool", "tool": TOOL}, {"type": "call_tool", "tool": TOOL, "args": {}},
+        {"type": "api_probe", "path": "/refunds", "params": {}},
+        {"type": "submit", "summary": "Done", "self_check": "Checked"})]
+    events = []
+    wb = FakeWorkbench(test_reports={TOOL: [pass_report("eligible", "repeatable", "count_all")]},
+                       call_results={TOOL: [{"refunded": 1}]})
+    asyncio.run(WriteHarness(FakeLLM(script), FakeDocs(), PublicProbe(), wb, EventBus(uuid4(), events.append))
+                .run(OBJECTIVE))
+    return events
+
+
+def test_lead_code_that_fails_the_checks_is_redrafted_as_plain_code():
+    js = {"type": "write_code", "tool": TOOL, "slot": "tool_body", "content": "import { x } from './y';"}
+    events = _run_lead([js], fenced("return {'refunded': 1}"))
+    written = [e.payload["content"] for e in events if e.type == "tool.code_written"]
+    assert written[0] == "return {'refunded': 1}"  # the JavaScript never reached the Workbench
+
+
+def test_a_slot_that_passed_its_checks_is_not_rewritten_in_build():
+    body = {"type": "write_code", "tool": TOOL, "slot": "tool_body", "content": "return {'refunded': 2}"}
+    again = {**body, "content": "return {'refunded': 3}"}
+    events = _run_lead([body, again])
+    reasons = [e.payload["reason"] for e in events if e.type == "action.rejected"]
+    assert any("already passed its checks" in r for r in reasons)
+    assert [e.payload["content"] for e in events if e.type == "tool.code_written"] == ["return {'refunded': 2}"]
+
+
+def test_a_cut_off_reply_is_rejected_with_a_shorter_reply_hint():
+    actions = build_actions()
+    index = next(i for i, a in enumerate(actions) if a["type"] == "write_spec")
+    script = [LLMResult(text=json.dumps(a), model="lead", completion_tokens=1) for a in actions]
+    script.insert(index, LLMResult(text='{"type": "write_spec", "spec": {"tool_name": "x', model="lead",
+                                   completion_tokens=1024, finish_reason="length"))
+    script += [LLMResult(text=json.dumps(a), model="lead", completion_tokens=1) for a in (
+        {"type": "register_tool", "tool": TOOL}, {"type": "call_tool", "tool": TOOL, "args": {}},
+        {"type": "api_probe", "path": "/refunds", "params": {}},
+        {"type": "submit", "summary": "Done", "self_check": "Checked"})]
+    events = []
+    wb = FakeWorkbench(test_reports={TOOL: [pass_report("eligible", "repeatable", "count_all")]},
+                       call_results={TOOL: [{"refunded": 1}]})
+    outcome = asyncio.run(WriteHarness(FakeLLM(script), FakeDocs(), PublicProbe(), wb, EventBus(uuid4(), events.append))
+                          .run(OBJECTIVE))
+    reasons = [e.payload["reason"] for e in events if e.type == "action.rejected"]
+    assert any("cut off at the token limit" in r for r in reasons)
+    assert outcome.status == "submitted"

@@ -12,6 +12,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, JsonValue
 
+from agentos.builder.static_checks import check_slot
 from agentos.builder.workbench import REQUIRED_SLOTS, Workbench, WorkbenchError
 from agentos.controller import Decider, ErrorCategory, ObjectiveLevel
 from agentos.events import EventBus
@@ -38,9 +39,10 @@ from agentos.schemas.actions import (
     WriteTests,
 )
 from agentos.schemas.results import CodeDraft, Diagnosis, ResearchNotes, RunOutcome, TestSuite
-from agentos.schemas.tools import RegisteredTool, SlotName, TestCase, TestReport, ToolState
+from agentos.schemas.tools import RegisteredTool, SlotName, StaticFinding, TestCase, TestReport, ToolState
 from agentos.subagents import SubagentManager
 from agentos.subagents.builder import local_check, write_slot
+from agentos.subagents.prompting import BUILD_ORDER, contract_findings
 from agentos.subagents.researcher import ResearchError, ResearchResult
 from agentos.subagents.tool_workers import WorkInput, merge_research
 
@@ -66,6 +68,7 @@ class _ToolRun:
     tool: str | None = None
     researched: bool = False
     slots: dict[SlotName, str] = field(default_factory=dict)
+    slot_ok: dict[SlotName, bool] = field(default_factory=dict)  # last static check per written slot
     cases: list[TestCase] = field(default_factory=list)
     artifact_events: list[UUID] = field(default_factory=list)
     failed_attempts: list[str] = field(default_factory=list)
@@ -230,7 +233,13 @@ class WriteHarness:
                         if tool_run.research_before_repair:
                             session.reject("Retrieve documentation about the staging failure before patching.")
                             continue
-                        if not action.content.strip():
+                        if session.phase == Phase.BUILD and tool_run.slot_ok.get(action.slot):
+                            todo = [n for n in BUILD_ORDER if n != "imports_extra" and n not in tool_run.slot_ok]
+                            session.reject(f"Slot {action.slot} already passed its checks. Next: "
+                                           + (f"write_code for {todo[0]}." if todo else "write_tests, then start_tests."))
+                            continue
+                        if not action.content.strip() or self._lead_code_findings(action, tool_run):
+                            # Plain code per slot beats code inside JSON (PLAN §18.4c): redraft a failing lead draft.
                             drafted = await self._draft_slot(action, session, tool_run)
                             if drafted is None:
                                 continue
@@ -367,6 +376,11 @@ class WriteHarness:
             return None
         return action.model_copy(update={"content": outcome.content})
 
+    def _lead_code_findings(self, action: WriteCode, tool_run: _ToolRun) -> list[StaticFinding]:
+        """Source-only problems in code the lead wrote itself: syntax, banned imports, the slot contract."""
+        findings = check_slot(action.tool, action.slot, action.content)
+        return findings + contract_findings(action.slot, action.content, tool_run.slots)
+
     async def _write_slot(self, action: WriteCode, session: LeadSession, tool_run: _ToolRun) -> None:
         if tool_run.slots.get(action.slot) == action.content:
             session.reject(f"Slot {action.slot} already contains this code.")
@@ -375,6 +389,7 @@ class WriteHarness:
         result = await self._workbench.write_slot(action.tool, action.slot, action.content)
         session.repair_count = self._workbench.state(action.tool).repairs
         tool_run.slots[action.slot] = action.content
+        tool_run.slot_ok[action.slot] = bool(result.ok)
         tool_run.changed_since_test = True
         session.repeats.clear()
         event = self._events.emit("tool.code_written", phase=session.phase, payload={

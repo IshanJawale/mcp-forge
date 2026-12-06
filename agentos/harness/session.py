@@ -115,7 +115,11 @@ class LeadSession:
         except ValidationError as exc:
             self.parse_failures += 1
             self.error_categories.append("invalid_action")
-            self.reject(exc.errors(include_input=False)[0]["msg"])
+            reason = exc.errors(include_input=False)[0]["msg"]
+            if getattr(response, "finish_reason", None) == "length":
+                reason = ("Your reply was cut off at the token limit. Send a much shorter action: no copied doc "
+                          "text, short descriptions, small example args.")
+            self.reject(reason)
             options = ("give_up",) if self.parse_failures >= 3 else ("continue",)
             await self.controller.choose(self.controller_state(), "D4", options)
             if self.parse_failures >= 3:
