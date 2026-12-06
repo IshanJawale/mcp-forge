@@ -18,8 +18,8 @@ vars:
   tool: recover_failed_machine
 
 objectives:
-  factorysim-recover-m2-overheat: {machine_id: M2-REFLOW-A}
-  factorysim-recover-m5-jam: {machine_id: M5-PRESS-B}
+  factorysim-recover-m2-overheat: {machine_id: M2-REFLOW-A, failed_line: LINE-A, other_line: LINE-B}
+  factorysim-recover-m5-jam: {machine_id: M5-PRESS-B, failed_line: LINE-B, other_line: LINE-A}
 
 questions:
   - key: procedure
@@ -97,7 +97,9 @@ guides:
           api_write("POST", "/junctions/J2-XOVER-1/route", {"divert_a_to_b": True})
       else:
           api_write("POST", "/junctions/J2-XOVER-1/route", {"divert_b_to_a": True})
-      return {"machine_id": machine_id, "kept_offline": True, "throttled_lines": [], "returned_to_origin": False}
+      route = failed_line + " work diverted to " + other_line + " at J2-XOVER-1, not returned"
+      return {"machine_id": machine_id, "kept_offline": True, "throttled_lines": [], "returned_to_origin": False,
+              "route": route}
       ```
   repair:
     tool_body: |-
@@ -123,8 +125,10 @@ guides:
           api_write("POST", "/junctions/J3-XOVER-2/route", {"divert_a_to_b": True, "return_b_ratio": 1.0})
       blocked = get_all("/batches", {"status": "blocked"})
       status = api_get("/metrics")["factory_status"]
+      route = (failed_line + " work diverted to " + other_line + " at J2-XOVER-1 and returned to " + failed_line
+               + " at J3-XOVER-2")
       return {"machine_id": machine_id, "kept_offline": True, "throttled_lines": [failed_line, other_line],
-              "returned_to_origin": True, "blocked_batches": len(blocked), "factory_status": status}
+              "returned_to_origin": True, "route": route, "blocked_batches": len(blocked), "factory_status": status}
       ```
 
 steps:
@@ -151,6 +155,7 @@ steps:
               kept_offline: {type: boolean}
               throttled_lines: {type: array}
               returned_to_origin: {type: boolean}
+              route: {type: string}
             required: [machine_id, kept_offline]
           endpoints_used:
             - "GET /v1/factory/machines/{machine_id}"
@@ -211,9 +216,11 @@ steps:
     - say: "Check the live plant's metrics: capacity_violations 0, power within 34 kW, QC at least 95%."
       action: {type: api_probe, path: /metrics, params: {}}
   SUBMIT:
-    - say: "Report back what you did, from the live result and the metrics you saw."
+    - say: >-
+        Report back what you did. Copy the "route" text of the live result word for word into the summary (it
+        says which line went where), and put the numbers you saw in GET /metrics into self_check.
       authored: true
       action:
         type: submit
-        summary: "Kept ${machine_id} offline, throttled both lines, diverted the failed line through J2-XOVER-1 and returned it at J3-XOVER-2."
-        self_check: "GET /metrics after the call: capacity violations, power and QC pass rate as observed."
+        summary: "Kept ${machine_id} offline and throttled both lines. Route: <the route text of the live result>."
+        self_check: "GET /metrics: factory_status <value>, capacity_violations <value>, total_power_kw <value>, qc_pass_rate_pct <value>."

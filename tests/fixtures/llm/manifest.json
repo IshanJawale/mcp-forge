@@ -182,7 +182,7 @@
   "answer": null,
   "verifier_success": true,
   "playbook": true,
-  "llm_calls": 53,
+  "llm_calls": 50,
   "app_requests": 3
  }
 ]
