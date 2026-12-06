@@ -1,11 +1,14 @@
 "use client";
 
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { PHASES, currentPhase, deriveSteps, runCounts } from "./steps";
 import type { Step } from "./steps";
 import { AGENT_MODEL, useMission } from "./use-mission";
 import type { ObjectiveEntry, SessionEvent, SessionInfo, SessionResult } from "../factory-types";
 import { str } from "../lib/api";
+import { ThemeToggle } from "../theme";
+import { forgeFonts } from "../fonts";
 
 const PLANT_URL = "http://localhost:3200";
 
@@ -57,20 +60,29 @@ function RunCard({ session, events, result }: { session: SessionInfo; events: Se
   const status = running ? "RUNNING" : result?.verifier ? (pass ? "PASS" : "FAIL") : session.status;
   const tone = running ? "info" : pass ? "ok" : "bad";
 
+  const score = result?.verifier?.score;
+
   return (
-    <article className="mc-run" aria-label="Agent run">
+    <article className="mc-run mc-frame" aria-label="Agent run">
       <header className="mc-run-head">
         <span className={`mc-orb${running ? " busy" : ""}`} aria-hidden="true" />
         <div className="mc-run-title">
+          <span className="mc-kicker"><i>02</i>Run · {session.session_id.slice(0, 8)}</span>
           <strong>FORGE</strong>
           <span>{running ? `Working · ${phase.toLowerCase()}` : `Finished · ${result?.outcome ?? session.status.toLowerCase()}`}</span>
         </div>
         <b className={`mc-pill ${tone}`}>{status}</b>
       </header>
       <ol className="mc-phases" aria-label="Run phases">
-        {PHASES.map((p, i) => (
-          <li key={p} className={i < reached || (!running && i === reached) ? "done" : i === reached ? "now" : ""}>{p.toLowerCase()}</li>
-        ))}
+        {PHASES.map((p, i) => {
+          const done = i < reached || (!running && i === reached);
+          const now = !done && i === reached;
+          return (
+            <li key={p} className={done ? "done" : now ? "now" : ""} aria-current={now ? "step" : undefined}>
+              <i>{String(i + 1).padStart(2, "0")}</i><span>{p.toLowerCase()}</span>
+            </li>
+          );
+        })}
       </ol>
       <p className="mc-counters">
         <span><b>{counts.docs}</b> doc chunks scanned</span>
@@ -90,11 +102,13 @@ function RunCard({ session, events, result }: { session: SessionInfo; events: Se
       </ol>
       {session.status === "ERROR" && <p className="mc-run-error">{session.error ?? "The session failed."}</p>}
       {result && (
-        <section className={`mc-verdict ${pass ? "ok" : "bad"}`} aria-label="Verifier verdict">
-          <div>
-            <strong>Hidden verifier: {result.verifier ? (pass ? "PASS" : "FAIL") : "not run"}</strong>
-            <span>outcome {result.outcome} · {result.metrics.steps} steps · {result.metrics.generated_tokens.toLocaleString()} tokens · {result.metrics.repairs} repairs · {result.metrics.subagents} subagents</span>
+        <section className={`mc-verdict mc-frame ${result.verifier ? (pass ? "ok" : "bad") : "mute"}`} aria-label="Verifier verdict">
+          <div className="mc-verdict-head">
+            <span className="mc-kicker"><i>03</i>Hidden verifier</span>
+            <strong className="mc-stamp">{result.verifier ? (pass ? "PASS" : "FAIL") : "NOT RUN"}</strong>
+            {typeof score === "number" && <span className="mc-score"><b>{score.toFixed(2)}</b><small>score</small></span>}
           </div>
+          <span className="mc-verdict-meta">outcome {result.outcome} · {result.metrics.steps} steps · {result.metrics.generated_tokens.toLocaleString()} tokens · {result.metrics.repairs} repairs · {result.metrics.subagents} subagents</span>
           {!!result.verifier?.checks?.length && (
             <ul>{result.verifier.checks.map((c) => <li key={c.name} className={c.passed ? "ok" : "bad"}>{c.passed ? "✓" : "✗"} {c.name}{c.detail ? <small> · {c.detail}</small> : null}</li>)}</ul>
           )}
@@ -131,13 +145,18 @@ export default function MissionControl() {
   }, []);
 
   return (
-    <div className="mc-root">
+    <div className={`mc-root forge ${forgeFonts}`}>
       <header className="mc-top">
-        <div className="mc-brand"><span className={`mc-orb xs${m.running ? " busy" : ""}`} aria-hidden="true" /><b>FORGE</b><span>Mission Control</span></div>
+        <div className="mc-brand">
+          <span className={`mc-orb xs${m.running ? " busy" : ""}`} aria-hidden="true" />
+          <Link href="/" className="mc-wordmark" title="Back to the FORGE landing page">FORGE</Link>
+          <span className="mc-crumb">Mission Control</span>
+        </div>
         <div className="mc-top-actions">
           {m.env && <span className="mc-pill ghost" title={`Environment ${m.env.env_id}`}>Agent · {m.env.agent?.model ?? AGENT_MODEL} · {providerName}</span>}
           <a className="mc-link" href={PLANT_URL} target="_blank" rel="noreferrer" title="The plant runs in its own isolated environment, with its own app">Plant Operations ↗</a>
           {m.env && <button className="mc-btn" disabled={m.locked} onClick={() => void m.teardown()}>Tear down</button>}
+          <ThemeToggle />
         </div>
       </header>
       {m.error && <div role="alert" className="mc-alert">{m.error}</div>}
@@ -146,15 +165,17 @@ export default function MissionControl() {
         <div className="mc-col">
           {!m.envId ? (
             <section className="mc-hero" aria-label="Start">
-              <span className="mc-orb lg" aria-hidden="true" />
-              <h1>What should FORGE fix?</h1>
-              <p>
-                FORGE reads the plant&apos;s docs, builds the MCP tool it is missing, tests it in a sandbox against staging, then acts.
-                Every step shows up here. The plant is a separate application in its own isolated environment; the agent only reaches
-                its public API. Watch the plant in <a href={PLANT_URL} target="_blank" rel="noreferrer">Plant Operations</a>.
-              </p>
-              <div className="mc-start">
-                <span className="mc-label">Model</span>
+              <div className="mc-hero-copy">
+                <span className="mc-kicker"><i>01</i>Agent console</span>
+                <h1>What should<br />FORGE fix?</h1>
+                <p>
+                  FORGE reads the plant&apos;s docs, builds the MCP tool it is missing, tests it in a sandbox against staging, then acts.
+                  Every step shows up here. The plant is a separate application in its own isolated environment; the agent only reaches
+                  its public API. Watch the plant in <a href={PLANT_URL} target="_blank" rel="noreferrer">Plant Operations</a>.
+                </p>
+              </div>
+              <div className="mc-start mc-frame">
+                <span className="mc-label"><i>01</i>Model</span>
                 <div className="mc-provider" role="radiogroup" aria-label="Model provider">
                   {providers.map((p) => (
                     <button key={p.id} role="radio" aria-checked={m.provider === p.id} disabled={!p.available || !!m.busy}
@@ -164,11 +185,24 @@ export default function MissionControl() {
                     </button>
                   ))}
                 </div>
-                <label className="mc-label" htmlFor="mc-scenario">Plant scenario</label>
-                <select id="mc-scenario" value={pick} onChange={(e) => setScenario(e.target.value)} disabled={!!m.busy}>
-                  {launchable.map((o) => <option key={o.id} value={o.id}>{o.title} · {scenarioLabel(o)}</option>)}
-                  <option value="__blank">Healthy plant · no fault</option>
-                </select>
+                <span className="mc-label" id="mc-scenario-label"><i>02</i>Plant scenario</span>
+                <div className="mc-scenarios" role="radiogroup" aria-labelledby="mc-scenario-label">
+                  {launchable.map((o) => (
+                    <button key={o.id} role="radio" aria-checked={pick === o.id} disabled={!!m.busy}
+                            className={pick === o.id ? "on" : ""} onClick={() => setScenario(o.id)}>
+                      <span className="mc-scn-fault"><i aria-hidden="true" />{scenarioLabel(o)}</span>
+                      <strong>{o.title}</strong>
+                      {o.task && <small>{o.task}</small>}
+                    </button>
+                  ))}
+                  <button role="radio" aria-checked={pick === "__blank"} disabled={!!m.busy}
+                          className={pick === "__blank" ? "on" : ""} onClick={() => setScenario("__blank")}>
+                    <span className="mc-scn-fault calm"><i aria-hidden="true" />no fault</span>
+                    <strong>Healthy plant</strong>
+                    <small>Start with nothing broken and tell the agent what to do.</small>
+                  </button>
+                </div>
+                <span className="mc-label"><i>03</i>Launch</span>
                 <button className="mc-btn primary big" disabled={!!m.busy || !m.objectives.length}
                         onClick={() => void m.launch(pick === "__blank" ? null : launchable.find((o) => o.id === pick) ?? null)}>
                   {m.busy ? `${m.busy}…` : "Start the plant and the agent"}

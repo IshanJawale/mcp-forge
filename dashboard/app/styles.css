@@ -357,3 +357,38 @@ main { max-width: 1330px; margin: 0 auto; padding: 30px 24px 42px; }
 .plant-shell .badge-ok { background: #16372a; color: #4cc38a; } .plant-shell .badge-danger { background: #3c1d1a; color: #ef5d4f; } .plant-shell .badge-warn { background: #3b2d12; color: #f2a93b; } .plant-shell .badge-accent { background: #1b2d4a; color: #6aa6ff; }
 .plant-shell .fcc-launch { color: #d6e0e7; }
 .plant-3d { height: min(62vh, 620px); min-height: 420px; }
+
+/* ---- Plant: the Blender model of the line (public/models, made in blender/) ---- */
+.plant-view-toggle { display: inline-flex; padding: 3px; border-radius: 8px; background: #0e1419; border: 1px solid #2a3843; flex-shrink: 0; }
+.plant-view-toggle button { border: 0; background: transparent; color: #8696a2; font: inherit; font-size: .76rem; font-weight: 650; padding: 5px 12px; border-radius: 6px; cursor: pointer; }
+.plant-view-toggle button.on { background: #22303a; color: #e6eef3; box-shadow: inset 0 0 0 1px #3a4d5a; }
+@media (max-width: 720px) { .fcc-panel-head { flex-wrap: wrap; } }
+.line-model { position: relative; width: 100%; height: 100%; min-width: 0; }
+.line-model-stage { position: absolute; inset: 0; border-radius: 10px; overflow: hidden; background: #05070b;
+  box-shadow: 0 0 0 1px #26333d, 0 20px 44px -22px rgba(0, 160, 255, .4), 0 20px 44px -28px rgba(140, 60, 255, .4); }
+.line-model-stage canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+.line-model-stage canvas:active { cursor: grabbing; }
+.line-model-loading { position: absolute; inset: 0; display: grid; place-items: center; color: #8fa2b0; font-size: .85rem; }
+.line-model-phase { position: absolute; left: 14px; top: 14px; display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px;
+  background: rgba(8, 12, 16, .72); backdrop-filter: blur(6px); border: 1px solid #2c3a45; color: #e6eef3; font-size: .78rem; font-weight: 650; pointer-events: none; }
+.line-model-phase i { width: 8px; height: 8px; border-radius: 50%; background: #4cc38a; box-shadow: 0 0 8px currentColor; }
+.line-model-phase.warn i { background: #f2a93b; } .line-model-phase.bad i { background: #ff3b2a; animation: lm-blink .7s steps(2) infinite; }
+.line-model-phase.info i { background: #1aa3ff; }
+@keyframes lm-blink { 50% { opacity: .25; } }
+.line-model-hint { position: absolute; right: 12px; bottom: 10px; font-size: .7rem; color: #6f8290; pointer-events: none; }
+.lm-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.lm-label { position: absolute; left: 0; top: 0; will-change: transform; pointer-events: auto; cursor: pointer; white-space: nowrap;
+  font-size: .7rem; font-weight: 600; padding: 3px 8px; border-radius: 999px; background: rgba(8, 12, 16, .78); border: 1px solid #2c3a45; color: #dbe3e8; }
+.lm-label.warn { border-color: #f2a93b; color: #f2a93b; }
+.lm-label.bad { border-color: #6d2d28; background: rgba(60, 29, 26, .9); color: #ffb4ab; }
+.lm-label.bad::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: #ff3b2a; animation: lm-blink .7s steps(2) infinite; }
+.lm-label.sel { border-color: #1aa3ff; color: #e6f5ff; }
+.plant-shell .fcc-left-col .fcc-panel-head { flex-wrap: wrap; }
+.plant-shell .fcc-left-col .fcc-panel-head > div:first-child { flex: 1 1 320px; min-width: 0; }
+.plant-sim-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.plant-sim-controls .plant-issue { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding-left: 10px; margin-left: 2px; border-left: 1px solid #2a3843; }
+.plant-sim-controls button, .plant-sim-controls select { padding: 6px 10px; border-radius: 6px; font: inherit; font-size: .78rem; border: 1px solid #34444f; background: #1a232b; color: #dbe3e8; cursor: pointer; }
+.plant-sim-controls button.btn-primary { background: #1d5fa8; border-color: #2f7bc8; color: #fff; font-weight: 650; }
+.plant-sim-controls button.btn-danger { background: #6d2d28; border-color: #8f3a33; color: #ffd9d4; font-weight: 650; }
+.plant-sim-controls button:disabled, .plant-sim-controls select:disabled { opacity: .5; cursor: default; }
+.plant-sim-note { margin: 6px 0 0; font-size: .72rem; color: #8696a2; }

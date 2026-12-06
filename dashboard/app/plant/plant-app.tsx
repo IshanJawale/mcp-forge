@@ -5,6 +5,7 @@ import { apiJson } from "../lib/api";
 import { usePlantState } from "../lib/use-plant";
 import type { EnvStatus, FactorySnapshot } from "../factory-types";
 import Factory3D from "../factory-3d";
+import LineModel from "./line-model";
 
 const FAULT_MODES = ["overheat", "jam", "power_fault"] as const;
 const LIVE_STATES = ["APP_READY", "AGENT_READY", "RUNNING", "SUBMITTED", "VERIFIED"];
@@ -21,6 +22,7 @@ export default function PlantApp() {
   const [mode, setMode] = useState<(typeof FAULT_MODES)[number]>("overheat");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const [view, setView] = useState<"model" | "twin">("model");
 
   // Attach to the newest live plant of this Control API; follow it if it is replaced.
   useEffect(() => {
@@ -41,6 +43,18 @@ export default function PlantApp() {
       clearInterval(t);
     };
   }, []);
+
+  async function launch() {
+    setBusy(true);
+    setNote("");
+    try {
+      await apiJson<EnvStatus>("/environments", { app: "factorysim", seed: 42, scenario: [] });
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "Launch failed");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function act(fn: () => Promise<FactorySnapshot>) {
     setBusy(true);
@@ -76,12 +90,15 @@ export default function PlantApp() {
 
       {!envId || !base ? (
         <section className="fcc-panel fcc-launch">
-          <h2>{offline ? "Plant service unreachable" : "No plant is running"}</h2>
+          <h2>{offline ? "Control API not reachable" : "No plant is running"}</h2>
           <p className="muted-note">
-            This is the plant&apos;s own operations console. It attaches to a running FactorySim instance and shows its
-            machines, lines and alarms. Start a plant from FORGE Mission Control (port 3100), or run the
-            Control API with <code>--replay-demo</code>.
+            {offline
+              ? <>Start it with <code>uv run python -m experiments.control --port 8765</code> (Docker sessions) or <code>uv run python -m experiments.control --port 8765 --replay-demo</code> (in-process plant, no Docker).</>
+              : <>Launch a fresh FactorySim plant here, or start one from FORGE Mission Control (port 3100).</>}
           </p>
+          <div className="fcc-toolbar">
+            <button className="btn-primary" disabled={busy || offline} onClick={() => void launch()}>{busy ? "Launching..." : "Launch plant"}</button>
+          </div>
         </section>
       ) : (
         <>
@@ -98,16 +115,39 @@ export default function PlantApp() {
             <section className="fcc-left-col">
               <div className="fcc-panel">
                 <div className="fcc-panel-head">
-                  <div><h2>Production floor</h2><p>Live 3D twin: two lines, four junctions, one QC gate. Drag to orbit, click a machine to inspect it.</p></div>
-                  <div className="fcc-toolbar">
-                    <button className="btn-primary" disabled={busy} onClick={() => void act(() => apiJson<FactorySnapshot>(`/factory/${envId}/clock`, { running: !base.running }))}>{base.running ? "Pause" : "Run clock"}</button>
+                  <div>
+                    <h2>Production floor</h2>
+                    <p>{view === "model"
+                      ? "The plant's Blender model, live: machines stop when they fail, batches pile up on the belts, and rerouted traffic crosses over. Drag to orbit, click a machine."
+                      : "Live 3D twin: two lines, four junctions, one QC gate. Drag to orbit, click a machine to inspect it."}</p>
+                  </div>
+                  <div className="plant-view-toggle" role="tablist" aria-label="Floor view">
+                    <button role="tab" aria-selected={view === "model"} className={view === "model" ? "on" : ""} onClick={() => setView("model")}>3D model</button>
+                    <button role="tab" aria-selected={view === "twin"} className={view === "twin" ? "on" : ""} onClick={() => setView("twin")}>Schematic</button>
+                  </div>
+                  <div className="plant-sim-controls" style={{ flexBasis: "100%" }}>
+                    <button className="btn-primary" disabled={busy} onClick={() => void act(() => apiJson<FactorySnapshot>(`/factory/${envId}/clock`, { running: !base.running }))}>{base.running ? "❚❚ Pause sim" : "▶ Start sim"}</button>
                     <select aria-label="Clock speed" value={base.speed_multiplier} disabled={busy} onChange={(e) => void act(() => apiJson<FactorySnapshot>(`/factory/${envId}/clock`, { speed: Number(e.target.value) }))}>
                       {[0.5, 1, 2, 4].map((s) => <option key={s} value={s}>{s}x</option>)}
                     </select>
-                    <button disabled={busy} onClick={() => void act(() => apiJson<FactorySnapshot>(`/factory/${envId}/reset`, {}))}>Reset plant</button>
+                    <div className="plant-issue">
+                      <select aria-label="Machine" value={machine?.id ?? ""} disabled={busy} onChange={(e) => setSelected(e.target.value)}>
+                        {base.machines.map((x) => <option key={x.id} value={x.id}>{x.id}</option>)}
+                      </select>
+                      <select aria-label="Fault mode" value={mode} disabled={busy} onChange={(e) => setMode(e.target.value as (typeof FAULT_MODES)[number])}>
+                        {FAULT_MODES.map((f) => <option key={f} value={f}>{f.replace("_", " ")}</option>)}
+                      </select>
+                      <button className="btn-danger" disabled={busy || !machine || machine.status === "FAILED"} title={machine?.status === "FAILED" ? `${machine.id} has already failed` : "Make this machine stop working"} onClick={() => void act(() => apiJson<FactorySnapshot>(`/factory/${envId}/fault`, { machine_id: machine!.id, mode }))}>Create issue</button>
+                    </div>
+                    <button disabled={busy} onClick={() => void act(() => apiJson<FactorySnapshot>(`/factory/${envId}/reset`, {}))}>Reset</button>
                   </div>
+                  <p className="plant-sim-note" style={{ flexBasis: "100%", margin: 0 }}>Locked while an agent session is running on this plant.</p>
                 </div>
-                <div className="plant-3d"><Factory3D snapshot={base} selectedId={selected} onSelect={setSelected} highlight={base.machines.filter((x) => x.status === "FAILED").map((x) => x.id)} /></div>
+                <div className="plant-3d">
+                  {view === "model"
+                    ? <LineModel snapshot={base} selectedId={selected} onSelect={setSelected} />
+                    : <Factory3D snapshot={base} selectedId={selected} onSelect={setSelected} highlight={base.machines.filter((x) => x.status === "FAILED").map((x) => x.id)} />}
+                </div>
               </div>
             </section>
 
@@ -129,14 +169,6 @@ export default function PlantApp() {
                   {machine.failure_reason && <p className="fcc-fault-note">{machine.failure_reason}</p>}
                 </>
               )}
-              <h3 className="plant-h3">Inject a fault (operator)</h3>
-              <div className="fcc-toolbar">
-                <select aria-label="Fault mode" value={mode} onChange={(e) => setMode(e.target.value as (typeof FAULT_MODES)[number])}>
-                  {FAULT_MODES.map((f) => <option key={f} value={f}>{f}</option>)}
-                </select>
-                <button className="btn-danger" disabled={busy || !machine} onClick={() => void act(() => apiJson<FactorySnapshot>(`/factory/${envId}/fault`, { machine_id: machine!.id, mode }))}>Fail {machine?.id}</button>
-              </div>
-              <p className="muted-note">Locked while an agent session is running on this plant.</p>
               <h3 className="plant-h3">Alarms</h3>
               <ul className="fcc-alarms">
                 {base.alarms.length ? base.alarms.slice(0, 8).map((a) => (
