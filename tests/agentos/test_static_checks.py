@@ -46,3 +46,11 @@ def test_broker_default_checker_blocks_before_docker():
         asyncio.run(SandboxBroker(docker=docker).start_tool("unit0001", bundle))
     assert error.value.code == "static_check_failed"
     assert any(finding.rule == "banned_call" for finding in error.value.findings)
+
+
+def test_tool_body_must_return_at_its_top_level():
+    wrapped = "def tool_body(x=None):\n    return {'a': 1}\n"  # the 4B's M2 recovery: the tool returned None
+    assert [f.rule for f in check_slot("t", "tool_body", wrapped)] == ["no_return"]
+    assert check_slot("t", "tool_body", "if args:\n    return {'a': 1}\nraise ToolError('x', 'y')\n") == []
+    assert check_slot("t", "tool_body", "items = [1]\nreturn {'n': len(items)}\n") == []
+    assert check_slot("t", "helpers", "def f():\n    pass\n") == []  # only tool_body is a function body

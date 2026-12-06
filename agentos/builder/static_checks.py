@@ -78,6 +78,19 @@ def _analyze(module: str, args: list[str], source: str) -> Any:
     return json.loads(result.stdout)
 
 
+def _returns_at_top_level(func: ast.FunctionDef) -> bool:
+    """True when the function body itself (not a nested def, lambda or class) has a return or raise."""
+    stack: list[ast.AST] = list(func.body)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.Return, ast.Raise)):
+            return True
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            continue
+        stack.extend(ast.iter_child_nodes(node))
+    return False
+
+
 def check_slot(tool: str, slot: SlotName, code: str) -> list[StaticFinding]:
     """Return source-only findings, with line numbers relative to the supplied slot."""
     if not code.strip():
@@ -90,6 +103,10 @@ def check_slot(tool: str, slot: SlotName, code: str) -> list[StaticFinding]:
         return [StaticFinding(rule="syntax", slot=slot, line=max(1, (exc.lineno or 1) - offset), message=exc.msg)]
 
     findings = _ast_findings(tree, slot, offset)
+    if offset and not _returns_at_top_level(tree.body[0]):  # type: ignore[arg-type]
+        findings.append(StaticFinding(rule="no_return", slot=slot, line=1, message=(
+            "tool_body never returns: it is the body of the tool function, so end it with `return {...}` "
+            "at its top level (do not define a function named tool_body inside it)")))
     try:
         # Imports and names can be used across slots and supplied by the template.
         ruff = _analyze("ruff", [
