@@ -75,3 +75,23 @@ def test_an_unused_local_is_not_a_finding():
 def test_style_rules_are_not_findings():
     code = 'path = f"/machines"\nif path == None:\n    pass\nfn = lambda: 1\nreturn {"path": path}\n'
     assert check_slot("t", "tool_body", code) == []
+
+
+def test_a_slot_that_redefines_another_slots_function_is_flagged():
+    """The 9B's run (TASK I19): request_logic defined get_token() again with a mock token, replacing auth_logic's."""
+    from agentos.builder.template import check
+    from hidden.factorysim.tools import REFERENCE
+
+    ref = next(iter(REFERENCE.values()))
+    request = "def get_token():\n    return 'mock_token'\n\n\n" + ref.slots["request_logic"]
+    _, findings = check(ref.spec, {**ref.slots, "request_logic": request}, check_slot)
+    assert [(f.rule, f.slot, f.line) for f in findings] == [("redefined_name", "request_logic", 1)]
+
+
+def test_every_reference_tool_passes_the_whole_tool_checks():
+    from agentos.builder.template import check
+    from hidden.factorysim.tools import REFERENCE as FACTORY
+
+    tools = [(ref.spec, ref.slots) for ref in FACTORY.values()] + list(KNOWN_GOOD.values())
+    for spec, slots in tools:
+        assert check(spec, slots, check_slot)[1] == [], spec.tool_name

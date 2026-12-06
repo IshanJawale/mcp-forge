@@ -79,15 +79,17 @@ def _analyze(module: str, args: list[str], source: str) -> Any:
     return json.loads(result.stdout)
 
 
-def undefined_names(source: str) -> list[tuple[int, str]]:
-    """Undefined names (ruff F821) in a whole rendered tool, where every slot and template name is in scope.
-    Per-slot checks cannot see this, and at runtime it is only an opaque internal_error."""
+def cross_slot_findings(source: str) -> list[tuple[int, str, str]]:
+    """(row, ruff code, message) for undefined names (F821) and redefinitions (F811) in a whole rendered tool,
+    where every slot and template name is in scope. Per-slot checks cannot see these: an undefined name is
+    only an opaque internal_error at runtime, and a slot that defines get_token() again (say with a mock
+    token) silently replaces the correct one from auth_logic."""
     try:
-        items = _analyze("ruff", ["check", "--isolated", "--no-cache", "--select", "F821", "--output-format", "json",
-                                  "--stdin-filename", "tool.py", "-"], source)
+        items = _analyze("ruff", ["check", "--isolated", "--no-cache", "--select", "F821,F811", "--output-format",
+                                  "json", "--stdin-filename", "tool.py", "-"], source)
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return []
-    return [(item["location"]["row"], item["message"]) for item in items]
+    return [(item["location"]["row"], item["code"], item["message"]) for item in items]
 
 
 def _returns_at_top_level(func: ast.FunctionDef) -> bool:

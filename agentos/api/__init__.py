@@ -28,6 +28,8 @@ from agentos.registry import Registry, RegistryError
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCS_ROOT = ROOT / "simapp" / "docs" / "shopsim"
+# What experiments/record_session.py records with (TASK I19): 120 lead steps, 60k generated tokens, 25 minutes.
+DEFAULT_AGENT_BUDGETS = {"steps": 120, "tokens": 60000, "time_s": 1500}
 
 
 class RunRequest(BaseModel):
@@ -218,6 +220,9 @@ def create_app(
         available(env_id)
         return await manager.set_version(env_id, request.version)
 
+        # Budgets the request leaves out get the demo/recording values: the harness defaults (60 steps, 12k
+        # tokens) are below what a 4B write run needs, so a Control Centre session could not succeed on them.
+        request = request.model_copy(update={"budgets": {**DEFAULT_AGENT_BUDGETS, **request.budgets}})
     @app.delete("/environments/{env_id}")
     async def teardown(env_id: str):
         available(env_id)

@@ -411,6 +411,13 @@ The decision is made by the model or the controller, and logged with a rationale
 - **Multi-tool objectives:** independent tools (e.g. `fetch_delayed_orders` and `create_refunds`) are built in parallel.
 - **Don't start subagents** for L1 objectives or when the budget is under 30%. Measuring unnecessary starts is part of RQ3.
 
+### 10.4 Guided research (write runs with subagents)
+Small lead models do not research well on their own: in the FactorySim runs (TASK I19) the 4B rewrote one note 26 times and never chose `start_spec`, and the 30B searched the docs 116 times. With subagents on (FS-*/FSD-*), the harness therefore runs RESEARCH itself (`agentos/harness/guided.py`):
+- One public GET on the app's `probe_path` (`agentos/apps.py`) confirms the API.
+- Fixed questions derived from the objective (endpoints for the change, auth, rules/limits, write request shape). For each, the harness retrieves the docs (no model) and starts one researcher subagent that sees only that question and its chunks, and returns one short cited note (prompt `subagents/prompts/research_question.md`, 256-token cap).
+- The notes go to the lead's memory, the top chunk per question to its knowledge, and the run moves to SPEC with no lead decision. If no question is answered, the lead researches as before.
+- Lead-driven RESEARCH is bounded: near-duplicate notes are rejected, and after 15 steps or 4 notes the harness moves to SPEC (after its own GET if none succeeded).
+
 ---
 
 ## 11. Decision LLM (controller)

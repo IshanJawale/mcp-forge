@@ -218,11 +218,15 @@ def check(spec: ToolSpec, slots: Mapping[str, str], checker: Checker | None = No
             findings.append(StaticFinding(rule="syntax", slot=slot, line=line, message=f"rendered file: {exc.msg}"))
         else:
             if checker is not None and slots.get("tool_body"):  # a complete tool, in the static-check pass
-                from agentos.builder.static_checks import undefined_names
+                from agentos.builder.static_checks import cross_slot_findings
 
-                for row, message in undefined_names(rendered.source):
+                for row, code, message in cross_slot_findings(rendered.source):
                     slot = _slot_of(row, rendered)
                     line = row - rendered.slot_lines[slot][0] + 1 if slot else row
-                    findings.append(StaticFinding(rule="undefined_name", slot=slot, line=line,
-                                                  message=f"{message} (define it or use the name you assigned)"))
+                    if code == "F811":
+                        findings.append(StaticFinding(rule="redefined_name", slot=slot, line=line, message=(
+                            f"{message}: another slot already defines it, so call it instead of defining it again")))
+                    else:
+                        findings.append(StaticFinding(rule="undefined_name", slot=slot, line=line,
+                                                      message=f"{message} (define it or use the name you assigned)"))
     return rendered, findings

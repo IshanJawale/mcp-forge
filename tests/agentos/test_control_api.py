@@ -108,3 +108,20 @@ def test_completed_registry_exposes_versions_and_slot_diffs(tmp_path):
         }).json()
         assert [entry["lifecycle"] for entry in versions["versions"]] == ["TESTED", "REGISTERED"]
         assert "+return {'count': 2}" in versions["diff"]["tool_body"]
+
+
+def test_an_agent_launched_without_budgets_gets_the_recording_budgets(tmp_path):
+    """The Control Centre sends no budgets; the harness defaults (12k tokens) cannot finish a 4B write run."""
+    from agentos.api import DEFAULT_AGENT_BUDGETS
+
+    async def scenario():
+        app = create_app(FakeEnvManager(), None, data_dir=tmp_path)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://control") as client:
+            env = (await client.post("/environments", json={})).json()["env_id"]
+            plain = (await client.post(f"/environments/{env}/agent", json={})).json()
+            assert plain["agent"]["budgets"] == DEFAULT_AGENT_BUDGETS
+            env2 = (await client.post("/environments", json={})).json()["env_id"]
+            chosen = (await client.post(f"/environments/{env2}/agent", json={"budgets": {"steps": 30}})).json()
+            assert chosen["agent"]["budgets"] == {**DEFAULT_AGENT_BUDGETS, "steps": 30}
+
+    asyncio.run(scenario())

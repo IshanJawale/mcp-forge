@@ -29,6 +29,7 @@ class AppProfile:
     api_key: str  # the fake task credential the sandbox passes to tools as APP_API_KEY
     docs_dir: Path
     objectives_file: Path
+    probe_path: str = "/orders"  # a public GET the guided research confirms before the spec (PLAN §8)
 
 
 APPS: dict[str, AppProfile] = {
@@ -36,7 +37,8 @@ APPS: dict[str, AppProfile] = {
                           ROOT / "simapp" / "docs" / "shopsim", ROOT / "simapp" / "objectives" / "shopsim.yaml"),
     # must equal factorysim.config.API_KEY (tests/agentos/test_apps.py checks it)
     "factorysim": AppProfile("factorysim", "FactorySim", "agentos/factorysim:dev", "sk_test_factorysim_7d41c2e9",
-                             ROOT / "factorysim" / "docs", ROOT / "factorysim" / "objectives" / "factorysim.yaml"),
+                             ROOT / "factorysim" / "docs", ROOT / "factorysim" / "objectives" / "factorysim.yaml",
+                             probe_path="/machines"),
 }
 
 

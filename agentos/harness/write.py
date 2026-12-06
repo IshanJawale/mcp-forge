@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import difflib
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -18,6 +19,7 @@ from agentos.builder.workbench import REQUIRED_SLOTS, Workbench, WorkbenchError
 from agentos.controller import Decider, ErrorCategory, ObjectiveLevel
 from agentos.events import EventBus
 from agentos.harness.context import ContextLimits, write_messages
+from agentos.harness.guided import guided_research, note_line
 from agentos.harness.session import LeadSession, Probe, RunBudget, RunStopped
 from agentos.llm import CompletionClient, Message
 from agentos.rag.index import DocsIndex
@@ -26,6 +28,7 @@ from agentos.schemas.actions import (
     ApiProbe,
     CallTool,
     GiveUp,
+    Note,
     Phase,
     RegisterTool,
     RunTests,
@@ -90,10 +93,20 @@ class _ToolRun:
     worker_research: list[ResearchNotes] = field(default_factory=list)
     last_test_event: str | None = None
     active_model: str | None = None
+    research_steps: int = 0
+    research_notes: list[str] = field(default_factory=list)
 
     @property
     def built(self) -> list[str]:
         return [f"{self.registered.tool}@{self.registered.version}"] if self.registered else []
+
+
+RESEARCH_STEP_CAP = 15  # lead steps in RESEARCH before the harness moves on (TASK I19: the 4B never chose to)
+RESEARCH_NOTE_CAP = 4
+
+
+def _near_duplicate(text: str, earlier: list[str]) -> bool:
+    return any(difflib.SequenceMatcher(None, text.lower(), old.lower()).ratio() >= 0.75 for old in earlier)
 
 
 _PROMPT_FILE = Path(__file__).with_name("prompts") / "write_lead.md"
@@ -182,7 +195,7 @@ class WriteHarness:
         model_name: str | None = None, run_config: dict[str, JsonValue] | None = None,
         decider: Decider | None = None, research_model_for: Callable[[str], CompletionClient] | None = None,
         research_probe_for: Callable[[], Probe] | None = None,
-        escalation: tuple[str, CompletionClient] | None = None,
+        escalation: tuple[str, CompletionClient] | None = None, research_probe_path: str | None = None,
     ) -> None:
         self._model = model
         self._docs = docs
@@ -197,6 +210,7 @@ class WriteHarness:
         self._research_model_for = research_model_for
         self._research_probe_for = research_probe_for or (lambda: probe)
         self._escalation = escalation
+        self._research_probe_path = research_probe_path
 
     async def run(self, objective: ActionObjective) -> RunOutcome:
         subagents = None
@@ -221,9 +235,16 @@ class WriteHarness:
                 await subagents.close()
 
     async def _run(self, objective: ActionObjective, session: LeadSession, tool_run: _ToolRun) -> RunOutcome:
+        if session.subagents is not None and self._research_model_for is not None and self._research_probe_path:
+            await self._guided_research(objective, session, tool_run)
         for step in range(self._budget.steps):
             if session.budget_left().steps == 0:
                 break
+            if session.phase == Phase.RESEARCH:
+                tool_run.research_steps += 1
+                if (tool_run.research_steps > RESEARCH_STEP_CAP
+                        or len(tool_run.research_notes) >= RESEARCH_NOTE_CAP):
+                    await self._end_research(session, tool_run)
             if step and step % 10 == 0 and session.phase not in (Phase.EXECUTE, Phase.SELF_CHECK, Phase.SUBMIT):
                 options = ("continue", "give_up") if step * 2 >= self._budget.steps else ("continue",)
                 decision = await session.controller.choose(session.controller_state(), "D4", options)
@@ -259,6 +280,12 @@ class WriteHarness:
                         await self._spawn_workers(action, session, tool_run)
                     case WaitSubagents():
                         await self._collect_workers(action, session, tool_run)
+                    case Note() if session.phase == Phase.RESEARCH:
+                        if _near_duplicate(action.text, tool_run.research_notes):
+                            session.reject("You already noted this. Search for something new, or use start_spec.")
+                            continue
+                        tool_run.research_notes.append(action.text)
+                        session.observe_research(action)
                     case WriteSpec():
                         spec = action.spec.model_copy(update={"version": "0.1.0"})
                         state = await self._workbench.write_spec(spec)
@@ -329,6 +356,37 @@ class WriteHarness:
                 session.reject(str(exc))
 
         return session.finish("budget_exhausted", "Step budget exhausted", tools_built=tool_run.built)
+
+    async def _guided_research(self, objective: ActionObjective, session: LeadSession, tool_run: _ToolRun) -> None:
+        """RESEARCH as fixed scoped subagents (agentos/harness/guided.py), then SPEC without a lead decision."""
+        assert self._research_model_for is not None and self._research_probe_path is not None
+        tool_run.researched |= await session.observe_probe(
+            ApiProbe(type="api_probe", path=self._research_probe_path, params={}))
+        answers = await guided_research(objective.task, self._research_model_for, self._docs, self._events)
+        session.tokens += sum(answer.tokens for answer in answers)
+        for answer in answers:
+            for chunk in answer.chunks[:1]:
+                session._remember(chunk)
+            if answer.note is not None:
+                session.notes.append(note_line(answer))
+                tool_run.research_notes.append(answer.note.text)
+                self._events.emit("note.added", agent_id=answer.agent_id, phase=session.phase,
+                                  payload={"text": answer.note.text, "sources": answer.note.sources})
+        answered = sum(answer.note is not None for answer in answers)
+        if tool_run.researched and answered and session.knowledge:
+            session.transition(Phase.SPEC, f"Guided research: {answered}/{len(answers)} questions answered by "
+                                           "scoped researchers and a public GET confirmed")
+        else:
+            session.recent.append("Guided research was incomplete: research what is missing, then start_spec.")
+
+    async def _end_research(self, session: LeadSession, tool_run: _ToolRun) -> None:
+        """The research cap: confirm a public GET if none succeeded yet, then move on to SPEC."""
+        if not tool_run.researched and self._research_probe_path:
+            tool_run.researched |= await session.observe_probe(
+                ApiProbe(type="api_probe", path=self._research_probe_path, params={}))
+        if tool_run.researched and session.knowledge:
+            session.transition(Phase.SPEC, f"Research limit reached ({len(tool_run.research_notes)} notes, "
+                                           f"{tool_run.research_steps - 1} steps): write the spec from what you know")
 
     @staticmethod
     def _check_tool(tool: str, tool_run: _ToolRun) -> None:

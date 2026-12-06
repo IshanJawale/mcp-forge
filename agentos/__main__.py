@@ -133,6 +133,7 @@ async def _run(args: argparse.Namespace) -> int:
                             "research_subagents": args.research_subagents, "escalation_model": args.escalation_model},
                 decider=decider, research_model_for=research_model_for,
                 research_probe_for=lambda: _probe(app, http, args.version), escalation=escalation,
+                research_probe_path=app_profile(app).probe_path if args.research_subagents else None,
             ).run(objective)
     print(json.dumps({
         "objective": objective.id,
