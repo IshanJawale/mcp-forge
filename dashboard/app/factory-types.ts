@@ -155,7 +155,7 @@ export type EnvStatus = {
   env_id: string;
   state: string;
   app: { app: string; seed: number; scenario: Array<Record<string, unknown>> };
-  agent: { model: string; config: string } | null;
+  agent: { model: string; config: string; provider?: "local" | "baseten" } | null;
   clean_start: boolean | null;
   error: string | null;
 };

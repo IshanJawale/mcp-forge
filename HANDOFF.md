@@ -52,6 +52,13 @@ One session per environment: tear down and launch again for another run.
 - `tests/agentos/test_apps.py`, `tests/agentos/test_factory_control.py`: app-awareness, twin view, mirrored faults, operator locks, staging sync, chat mapping, `env.twin` events, replay.
 - `dashboard`: `npx tsc --noEmit`, `npm test`, `npm run build`.
 
+## 3b. Cloud models (Baseten, opt-in)
+- Mission Control launch screen has a **Local GPU / Baseten cloud** toggle (remembered in the browser). Default is local; the cloud option is disabled until a key is configured.
+- Setup: put `BASETEN_API_KEY` (and optionally `BASETEN_MODEL`, `BASETEN_MAX_CONCURRENCY`, `BASETEN_MIN_INTERVAL_S`) in the gitignored `.env` (template: `.env.example`), then **restart the Control API**. List usable slugs with `uv run python -m agentos.llm.gateway --list-models`.
+- How it works: `AgentRequest.provider="baseten"` makes `DockerEnvManager.launch_agent` start a per-session **gateway** container (`agentos/llm/gateway.py`, stdlib only, harness image, read-only, no caps) on the default bridge, and attach it to the internal agent network as `llm-builder` / `llm-decider` instead of the llama.cpp containers. The key reaches only that container (`-e BASETEN_API_KEY`, by name); the harness, `LLMClient` and `config/models.yaml` are unchanged. The gateway pins the host to `https://*.baseten.co`, forwards an allow-list of fields, overrides `model` with `BASETEN_MODEL`, spaces and retries calls (429/5xx, Retry-After) and falls back to a prompt-level schema if the model rejects `response_format`.
+- Not verified: Baseten's free tier and rate limits (third-party sources disagree; billing is per token). Use a slug your plan covers and tune the two throttle variables. Cloud runs are for demos only; grids and recordings stay local.
+- Shared contract: `AgentRequest.provider` (agentos/env/manager.py) is new. Soham: `FakeEnvManager` just stores it.
+
 ## 4. Mission Control: remaining integration
 - No LLM-judge events exist in the backend; the node is a labelled ghost. Wire it when a judge emits events.
 - Decision controller shows `source` per decision (rules today, LLM later).

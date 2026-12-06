@@ -44,6 +44,9 @@ class AgentRequest(BaseModel):
 
     model: str = "builder-small"  # a key of config/models.yaml
     config: str = "FSD-S"  # N-S … FSD-L (PLAN §18.1)
+    # Where completions come from. "local": the llama.cpp servers (default, the project rule). "baseten": opt-in
+    # cloud models through the key-holding gateway container (agentos/llm/gateway.py); the harness never sees the key.
+    provider: Literal["local", "baseten"] = "local"
     budgets: dict[str, int] = Field(default_factory=dict)  # e.g. {"steps": 60, "tokens": 200000}
 
 

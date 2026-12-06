@@ -147,6 +147,18 @@ export default function MissionControl() {
         Starts an isolated FactorySim plant (live + staging) and a separate agent environment ({AGENT_MODEL}).
         The agent only reaches the plant over its public API. Open the plant app on port 3200 to see it independently.
       </p>
+      <div className="mc-provider" role="radiogroup" aria-label="Model provider">
+        {(m.providers.length ? m.providers : [{ id: "local" as const, label: "Local GPU", detail: "llama.cpp on this machine", available: true }]).map((p) => (
+          <button key={p.id} role="radio" aria-checked={m.provider === p.id} disabled={!p.available || !!m.busy}
+                  className={m.provider === p.id ? "on" : ""} onClick={() => m.setProvider(p.id)}
+                  title={p.available ? p.detail : "Add BASETEN_API_KEY to .env, then restart the Control API"}>
+            <strong>{p.label}</strong><small>{p.detail}</small>
+          </button>
+        ))}
+      </div>
+      {m.provider === "baseten" && (
+        <p className="mc-provider-note">Prompts leave this machine: the agent&apos;s LLM calls go through a key-holding gateway container to Baseten. The agent itself still has no internet and never sees the key.</p>
+      )}
       {m.busy && <b className="mc-pill info">{m.busy}…</b>}
       <div className="mc-launch-grid">
         {m.objectives.map((o) => (
@@ -183,7 +195,7 @@ export default function MissionControl() {
             <a className="mc-link" href="http://localhost:3200" target="_blank" rel="noreferrer" title="FactorySim plant operations: a separate application">Plant app ↗</a>
             <Link className="mc-link" href="/factory">Classic</Link>
           </div>
-          <span className="mc-pill ghost">{m.env?.agent ? `${m.env.agent.model} · ${m.env.agent.config}` : "no environment"}</span>
+          <span className="mc-pill ghost">{m.env?.agent ? `${m.env.agent.provider === "baseten" ? "Baseten cloud" : m.env.agent.model} · ${m.env.agent.config}` : "no environment"}</span>
         </header>
       )}
 

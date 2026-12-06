@@ -210,9 +210,19 @@ def create_app(
     async def status(env_id: str):
         return await manager.status(env_id)
 
+    @app.get("/llm/providers")
+    def llm_providers():
+        """Which completion sources the toggle can offer. Never returns the key, only whether one is configured."""
+        from agentos.llm.dotenv import cloud_provider_status  # noqa: PLC0415
+
+        return cloud_provider_status()
+
     @app.post("/environments/{env_id}/agent")
     async def launch_agent(env_id: str, request: AgentRequest):
         available(env_id)
+        # Budgets the request leaves out get the demo/recording values: the harness defaults (60 steps, 12k
+        # tokens) are below what a 4B write run needs, so a Control Centre session could not succeed on them.
+        request = request.model_copy(update={"budgets": {**DEFAULT_AGENT_BUDGETS, **request.budgets}})
         return await manager.launch_agent(env_id, request)
 
     @app.post("/environments/{env_id}/version")
@@ -220,9 +230,6 @@ def create_app(
         available(env_id)
         return await manager.set_version(env_id, request.version)
 
-        # Budgets the request leaves out get the demo/recording values: the harness defaults (60 steps, 12k
-        # tokens) are below what a 4B write run needs, so a Control Centre session could not succeed on them.
-        request = request.model_copy(update={"budgets": {**DEFAULT_AGENT_BUDGETS, **request.budgets}})
     @app.delete("/environments/{env_id}")
     async def teardown(env_id: str):
         available(env_id)

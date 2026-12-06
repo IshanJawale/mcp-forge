@@ -74,6 +74,12 @@
 .mc-launch-grid button { text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; color: var(--ink); cursor: pointer; display: grid; gap: 5px; }
 .mc-launch-grid button:hover:not(:disabled) { border-color: var(--amber); }
 .mc-launch-grid button:disabled { opacity: .5; }
+.mc-provider { display: inline-flex; gap: 6px; padding: 4px; margin: 0 0 14px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,.04); backdrop-filter: blur(10px); }
+.mc-provider button { text-align: left; background: none; border: 1px solid transparent; border-radius: 9px; padding: 8px 14px; color: var(--mute); cursor: pointer; display: grid; gap: 2px; min-width: 180px; }
+.mc-provider button.on { background: rgba(255,170,60,.12); border-color: var(--amber); color: var(--ink); }
+.mc-provider button:disabled { opacity: .45; cursor: not-allowed; }
+.mc-provider small { font-size: .7rem; color: var(--mute); }
+.mc-provider-note { font-size: .78rem; color: var(--amber); margin: -6px 0 12px; }
 .mc-launch-grid span { color: var(--amber); font-size: .72rem; font-weight: 600; }
 .mc-launch-grid small { color: var(--mute); line-height: 1.4; }
 

@@ -23,9 +23,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 import re
 import secrets
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, get_args
@@ -47,6 +48,8 @@ from agentos.env.manager import (
 from agentos.env.simenv import SimEnv, SimEnvError
 from agentos.env.staging import StagingHooks
 from agentos.events import Event
+from agentos.llm import gateway
+from agentos.llm.dotenv import baseten_key
 from agentos.sandbox.broker import LABEL, BrokerConfig, DockerRunner, SandboxBroker, docker_cli
 
 _ID = re.compile(r"^[a-z0-9]{4,32}$")
@@ -136,6 +139,7 @@ class DockerEnvManager:
         docker_socket: str = "/var/run/docker.sock",
         results_dir: Path = Path("data/runs"),
         app_images: dict[str, str] | None = None,  # app -> server image; default agentos.apps (ShopSim: simapp_image)
+        environ: Mapping[str, str] | None = None,  # where BASETEN_* settings are read (default: os.environ)
     ) -> None:
         self._docker = docker
         self._simapp_image = simapp_image
@@ -150,6 +154,8 @@ class DockerEnvManager:
         self._llms = DEFAULT_LLMS if llm_containers is None else llm_containers
         self._docker_socket = docker_socket
         self._results_dir = results_dir
+        self._environ = os.environ if environ is None else environ
+        self._gateway_file = str(Path(gateway.__file__).resolve())
 
     # ------------------------------------------------------------------ helpers
     async def _step(self, step: str, args: list[str], timeout: float = 120.0) -> str:
@@ -321,6 +327,8 @@ class DockerEnvManager:
         rec = self._get(env_id)
         if rec.state != "APP_READY":
             raise EnvError("bad_state", f"cannot launch the agent in state {rec.state}")
+        if request.provider == "baseten" and baseten_key(self._environ) is None:  # before any container exists
+            raise EnvError("no_cloud_key", "Baseten is not configured: set BASETEN_API_KEY in .env and restart the Control API")
         agent_net, labels = _agent_net(env_id), _labels(env_id)
         broker, harness = f"agentos-{env_id}-broker", f"agentos-{env_id}-harness"
         hardened = ["--read-only", "--tmpfs", "/tmp", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"]  # nosec B108  # a tmpfs mount flag for a hardened container, not a host temp file
@@ -328,11 +336,14 @@ class DockerEnvManager:
             await self._step("create agent network", ["network", "create", "--internal", *labels, agent_net], 60.0)
             rec.networks.append(agent_net)
             rec.llms = []
-            for alias, container in self._llms.items():
-                code, out, _ = await self._docker(["inspect", "-f", "{{.State.Running}}", container], 10.0)
-                if code == 0 and out.strip() == "true":
-                    await self._step(f"connect {alias}", ["network", "connect", "--alias", alias, agent_net, container])
-                    rec.llms.append(alias)
+            if request.provider == "baseten":
+                await self._start_gateway(rec, agent_net)
+            else:
+                for alias, container in self._llms.items():
+                    code, out, _ = await self._docker(["inspect", "-f", "{{.State.Running}}", container], 10.0)
+                    if code == 0 and out.strip() == "true":
+                        await self._step(f"connect {alias}", ["network", "connect", "--alias", alias, agent_net, container])
+                        rec.llms.append(alias)
             # Broker: control plane. It holds the Docker socket (root on the host), so it runs our code
             # only, takes tool bundles as data and starts them with the fixed sandbox profile (§14.2).
             await self._step("start broker", [
@@ -363,6 +374,29 @@ class DockerEnvManager:
         rec.agent = request.model_copy()
         rec.state = "AGENT_READY"
         return self._status(rec, await self._containers(env_id))
+
+    async def _start_gateway(self, rec: _Env, agent_net: str) -> None:
+        """Opt-in cloud LLM: a key-holding relay stands in for the llama.cpp servers on the agent network.
+
+        It is the only container with internet access and the key; the harness still reaches just the aliases
+        `llm-builder` / `llm-decider` on its internal network. The key is passed by name, so it is read from the
+        Control API's environment by the docker CLI and never appears in a command line."""
+        name = f"agentos-{rec.env_id}-gateway"
+        settings = [x for var in ("BASETEN_MODEL", "BASETEN_MAX_CONCURRENCY", "BASETEN_MIN_INTERVAL_S")
+                    if self._environ.get(var) for x in ("-e", f"{var}={self._environ[var]}")]
+        await self._step("start gateway", [
+            "run", "-d", "--name", name, *_labels(rec.env_id), "--label", "agentos.role=relay",
+            "--read-only", "--tmpfs", "/tmp", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",  # nosec B108  # tmpfs mount flag, not a host temp file
+            "--user", "10001:10001", "--memory", "256m", "--cpus", "1", "--pids-limit", "128",
+            "-v", f"{self._gateway_file}:/gateway/gateway.py:ro", "-e", "BASETEN_API_KEY", *settings,
+            self._harness_image, "python", "/gateway/gateway.py", "--port", "8080",
+        ])
+        await self._step("connect gateway", ["network", "connect", "--alias", "llm-builder", "--alias", "llm-decider",
+                                             agent_net, name])
+        problem = await self._wait_listening(name, 8080)
+        if problem is not None:
+            raise _StepError("gateway", problem)
+        rec.llms = ["llm-builder", "llm-decider"]
 
     async def _wait_listening(self, container: str, port: int) -> str | None:
         probe = f"import socket; socket.create_connection(('127.0.0.1', {port}), 1)"

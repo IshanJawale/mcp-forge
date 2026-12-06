@@ -15,6 +15,7 @@ from agentos.apps import find_objective
 from agentos.env.docker_manager import DockerEnvManager
 from agentos.env.fake_manager import FakeEnvManager
 from agentos.events import Event
+from agentos.llm.dotenv import load_dotenv
 from experiments.executors import _hidden_verify
 from experiments.grid import load_configs
 
@@ -92,6 +93,7 @@ def main() -> None:
     parser.add_argument("--data-dir", type=Path, default=ROOT / "data" / "control")
     parser.add_argument("--replay-demo", action="store_true", help="Use recorded run fixtures and a fake environment")
     args = parser.parse_args()
+    load_dotenv()  # BASETEN_* for the opt-in cloud provider; the key stays in this process and the gateway container
     uvicorn.run(build_app(args.data_dir, replay_demo=args.replay_demo), host="127.0.0.1", port=args.port)
 
 

@@ -9,6 +9,9 @@ import type { ChatReply, EnvStatus, FactorySnapshot, FactoryToolsResponse, Objec
 import { PREVIEW_OBJECTIVE, PREVIEW_STEPS, previewEvent, previewTwin } from "./preview";
 
 export const AGENT_MODEL = "builder-small"; // Qwen3.5 4B Q3_K_M (config/models.yaml)
+export type LlmProvider = "local" | "baseten";
+export type ProviderInfo = { id: LlmProvider; label: string; detail: string; available: boolean };
+const PROVIDER_KEY = "forge.llm-provider";
 export type ChatTurn = { id: string; role: "user" | "assistant"; text: string; choices?: ChatReply["objectives"] };
 type Metrics = FactorySnapshot["metrics"];
 
@@ -26,6 +29,8 @@ export function useMission() {
   const [busy, setBusy] = useState("");
   const [preview, setPreview] = useState(false);
   const [before, setBefore] = useState<Metrics | null>(null);
+  const [providers, setProviders] = useState<ProviderInfo[]>([]);
+  const [provider, setProviderState] = useState<LlmProvider>("local");
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
 
   const envId = env && ["AGENT_READY", "RUNNING", "SUBMITTED", "VERIFIED"].includes(env.state) ? env.env_id : null;
@@ -38,6 +43,14 @@ export function useMission() {
   const canRun = !locked && env?.state === "AGENT_READY";
 
   useEffect(() => {
+    // Local GPU or Baseten cloud for the next agent launch; the cloud option is offered only when a key is configured.
+    apiJson<{ providers: ProviderInfo[] }>("/llm/providers")
+      .then((r) => {
+        setProviders(r.providers);
+        const saved = typeof window !== "undefined" ? window.localStorage.getItem(PROVIDER_KEY) : null;
+        if (saved === "baseten" && r.providers.some((p) => p.id === "baseten" && p.available)) setProviderState("baseten");
+      })
+      .catch(() => {});
     apiJson<ObjectiveEntry[]>("/apps/factorysim/objectives").then(setObjectives).catch(() => {
       setError("Control API offline. Start `uv run python -m experiments.control --port 8765` (add --replay-demo for recorded runs).");
     });
@@ -129,10 +142,15 @@ export function useMission() {
     try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : "Operation failed"); } finally { setBusy(""); }
   }
 
+  const setProvider = (next: LlmProvider) => {
+    setProviderState(next);
+    try { window.localStorage.setItem(PROVIDER_KEY, next); } catch { /* private mode */ }
+  };
+
   const launch = (entry: ObjectiveEntry | null) =>
     act("Launching the plant and the agent", async () => {
       const app = await apiJson<EnvStatus>("/environments", { app: "factorysim", seed: 42, scenario: entry?.scenario ?? [] });
-      const ready = await apiJson<EnvStatus>(`/environments/${app.env_id}/agent`, { model: AGENT_MODEL, config: "FSD-S" });
+      const ready = await apiJson<EnvStatus>(`/environments/${app.env_id}/agent`, { model: AGENT_MODEL, config: "FSD-S", provider });
       stopPreview();
       setEnv(ready); setBase(null); clearRun(); setMessages([]); setTools(null);
     });
@@ -205,7 +223,7 @@ export function useMission() {
 
   return {
     env, envId, objectives, snapshot, base, twin, session, events, result, tools, messages, error: error || plantError, busy, preview,
-    before, running, locked, canRun,
+    before, running, locked, canRun, providers, provider, setProvider,
     launch, teardown, runObjective, sendChat, operate, startPreview, stopPreview: () => { stopPreview(); clearRun(); },
     resetRun: () => { stopPreview(); clearRun(); if (envId) void operate("reset", {}); },
   };
