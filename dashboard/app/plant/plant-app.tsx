@@ -4,7 +4,7 @@ import React, { useEffect, useState } from "react";
 import { apiJson } from "../lib/api";
 import { usePlantState } from "../lib/use-plant";
 import type { EnvStatus, FactorySnapshot } from "../factory-types";
-import IsometricFactory from "../isometric-factory";
+import Factory3D from "../factory-3d";
 
 const FAULT_MODES = ["overheat", "jam", "power_fault"] as const;
 const LIVE_STATES = ["APP_READY", "AGENT_READY", "RUNNING", "SUBMITTED", "VERIFIED"];
@@ -98,7 +98,7 @@ export default function PlantApp() {
             <section className="fcc-left-col">
               <div className="fcc-panel">
                 <div className="fcc-panel-head">
-                  <div><h2>Production floor</h2><p>Two lines, four junctions, one QC gate. Click a machine to inspect it.</p></div>
+                  <div><h2>Production floor</h2><p>Live 3D twin: two lines, four junctions, one QC gate. Drag to orbit, click a machine to inspect it.</p></div>
                   <div className="fcc-toolbar">
                     <button className="btn-primary" disabled={busy} onClick={() => void act(() => apiJson<FactorySnapshot>(`/factory/${envId}/clock`, { running: !base.running }))}>{base.running ? "Pause" : "Run clock"}</button>
                     <select aria-label="Clock speed" value={base.speed_multiplier} disabled={busy} onChange={(e) => void act(() => apiJson<FactorySnapshot>(`/factory/${envId}/clock`, { speed: Number(e.target.value) }))}>
@@ -107,7 +107,7 @@ export default function PlantApp() {
                     <button disabled={busy} onClick={() => void act(() => apiJson<FactorySnapshot>(`/factory/${envId}/reset`, {}))}>Reset plant</button>
                   </div>
                 </div>
-                <IsometricFactory snapshot={base} selectedMachineId={selected} onSelectMachine={setSelected} />
+                <div className="plant-3d"><Factory3D snapshot={base} selectedId={selected} onSelect={setSelected} highlight={base.machines.filter((x) => x.status === "FAILED").map((x) => x.id)} /></div>
               </div>
             </section>
 

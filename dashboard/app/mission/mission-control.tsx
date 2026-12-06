@@ -2,10 +2,10 @@
 
 import Link from "next/link";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import IsometricFactory from "../isometric-factory";
+import Factory3D from "../factory-3d";
 import IntelNetwork from "./intel-network";
 import ToolForge from "./tool-forge";
-import { BeatCaption, Summary, cameraTarget, useAlarm, useCamera } from "./presentation";
+import { BeatCaption, Summary, useAlarm } from "./presentation";
 import { FEED_HIDDEN, describeEvent } from "./describe";
 import { deriveBeat, deriveForge, deriveIntel } from "./model";
 import { AGENT_MODEL, useMission } from "./use-mission";
@@ -69,7 +69,12 @@ export default function MissionControl() {
   const investigated = beat === "investigating" || beat === "forging" || beat === "incident"
     ? (snapshot?.machines.filter((x) => x.status === "FAILED").map((x) => x.id) ?? [])
     : [];
-  const viewBox = useCamera(cameraTarget(beat, snapshot), presenting, paused);
+  // Presentation camera: frame the failed machine, then the crossover route the recovery uses.
+  const failedIds = snapshot?.machines.filter((x) => x.status === "FAILED").map((x) => x.id) ?? [];
+  const routeIds = snapshot?.junctions.filter((j) => j.divert_a_to_b || j.divert_b_to_a).map((j) => j.id) ?? [];
+  const focusIds = !presenting ? null : beat === "incident" || beat === "investigating" ? (failedIds.length ? failedIds : null)
+    : beat === "recovering" ? [...routeIds, ...failedIds] : null;
+  const focusDistance = beat === "incident" ? 9 : beat === "investigating" ? 12 : 15;
 
   // Fullscreen follows presentation mode; Esc leaves both.
   const enterPresent = useCallback(() => { setPresenting(true); document.documentElement.requestFullscreen?.().catch(() => {}); }, []);
@@ -102,9 +107,9 @@ export default function MissionControl() {
   // ------------------------------------------------------------------ views
   const factoryView = snapshot && (
     <div className="mc-factory">
-      <IsometricFactory
-        snapshot={snapshot} selectedMachineId={machineId} onSelectMachine={(id) => setMachineId(id)}
-        viewBox={viewBox} highlight={investigated} paused={paused} showLegend={!presenting}
+      <Factory3D
+        snapshot={snapshot} selectedId={machineId} onSelect={(id) => setMachineId(id)}
+        highlight={investigated} focusIds={focusIds} focusDistance={focusDistance} paused={paused} insetRight={presenting ? 0 : 400}
       />
       {!presenting && machine && (
         <aside className="mc-inspector" aria-label="Machine inspector">
@@ -210,53 +215,61 @@ export default function MissionControl() {
         </main>
 
         {!presenting && (
-          <aside className="mc-side" aria-label="Chat and activity">
+          <aside className="mc-side glass" aria-label="Chat and activity">
             <div className="mc-side-head">
-              <h2>Ask FORGE</h2>
+              <span className={`mc-orb${running ? " busy" : ""}`} aria-hidden="true" />
+              <div className="mc-side-title"><h2>FORGE</h2><span>{running ? "Working on it…" : session ? "Run finished" : "Autonomous plant operator"}</span></div>
               {session && <b className={`mc-pill ${running ? "info" : session.status === "VERIFIED" ? "ok" : "bad"}`}>{running ? "RUNNING" : session.status}</b>}
             </div>
             {m.envId && (
-              <div className="mc-prompts">
+              <div className="mc-chips">
                 {recommended && <button className="primary" disabled={!m.canRun} onClick={() => void m.runObjective(recommended.id, `Run: ${recommended.title}`)}>▶ {recommended.title}</button>}
                 {m.objectives.filter((o) => o !== recommended).map((o) => (
-                  <button key={o.id} disabled={!m.canRun} onClick={() => void m.runObjective(o.id, `Run: ${o.title}`)}>{o.kind === "action" ? "Act" : "Ask"} · {o.title}</button>
+                  <button key={o.id} disabled={!m.canRun} onClick={() => void m.runObjective(o.id, `Run: ${o.title}`)}>{o.title}</button>
                 ))}
               </div>
             )}
             <div className="mc-feed">
               {m.messages.length === 0 && feed.length === 0 && (
-                <p className="mc-muted">Describe the situation (“M2 overheated, recover the line”) or pick an objective. Both views show the same run: the factory shows what is happening, the intelligence view shows how FORGE is responding.</p>
+                <div className="mc-msg bot"><span className="mc-orb sm" aria-hidden="true" /><p>Tell me what is wrong with the plant, or ask a question. I read the docs, build any tool I am missing, test it in a sandbox, and act. Watch it in the Factory or Intelligence view.</p></div>
               )}
               {m.messages.map((t) => (
-                <div key={t.id} className={`mc-msg ${t.role}`}>
-                  <b>{t.role === "user" ? "Operator" : "FORGE"}</b><p>{t.text}</p>
-                  {t.choices && <div className="mc-prompts">{t.choices.map((c) => <button key={c.id} disabled={!m.canRun} onClick={() => void m.runObjective(c.id, `Run: ${c.title}`)}>{c.title}</button>)}</div>}
+                <div key={t.id} className={`mc-msg ${t.role === "user" ? "me" : "bot"}`}>
+                  {t.role !== "user" && <span className="mc-orb sm" aria-hidden="true" />}
+                  <div><p>{t.text}</p>
+                  {t.choices && <div className="mc-chips">{t.choices.map((c) => <button key={c.id} disabled={!m.canRun} onClick={() => void m.runObjective(c.id, `Run: ${c.title}`)}>{c.title}</button>)}</div>}</div>
                 </div>
               ))}
               {feed.length > 0 && (
-                <ol className="mc-activity">
-                  {feed.map((e) => {
-                    const d = describeEvent(e);
-                    const forgey = e.type.startsWith("tool.") && e.type !== "tool.called" && e.type !== "tool.result";
-                    return (
-                      <li key={e.seq} className={e.type.replace(".", "-")} onClick={forgey ? () => setForgeOpen(true) : undefined}>
-                        <strong>{d.title}</strong><span>{d.detail}</span>
-                      </li>
-                    );
-                  })}
-                </ol>
+                <details className="mc-steps" open>
+                  <summary>Agent activity <b>{feed.length}</b></summary>
+                  <ol className="mc-activity">
+                    {feed.map((e) => {
+                      const d = describeEvent(e);
+                      const forgey = e.type.startsWith("tool.") && e.type !== "tool.called" && e.type !== "tool.result";
+                      return (
+                        <li key={e.seq} className={e.type.replace(".", "-")} onClick={forgey ? () => setForgeOpen(true) : undefined}>
+                          <strong>{d.title}</strong><span>{d.detail}</span>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </details>
               )}
+              {running && <div className="mc-typing" aria-label="FORGE is working"><i /><i /><i /></div>}
               {session?.status === "ERROR" && <p className="mc-note bad">{session.error ?? "The session failed."}</p>}
               <div ref={feedEnd} />
             </div>
             <form className="mc-input" onSubmit={(e) => { e.preventDefault(); void m.sendChat(input); setInput(""); }}>
-              <input value={input} disabled={!m.canRun} onChange={(e) => setInput(e.target.value)} placeholder={m.canRun ? "Describe a problem or ask about the plant…" : m.running ? "FORGE is working…" : "Launch a scenario first"} />
-              <button className="mc-btn primary" disabled={!input.trim() || !m.canRun}>Send</button>
+              <input value={input} disabled={!m.canRun} onChange={(e) => setInput(e.target.value)} placeholder={m.canRun ? "Message FORGE…" : running ? "FORGE is working…" : "Launch a scenario first"} aria-label="Message FORGE" />
+              <button disabled={!input.trim() || !m.canRun} aria-label="Send">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
+              </button>
             </form>
             {m.envId && (
               <div className="mc-side-foot">
-                <button className="mc-btn" disabled={m.locked && !m.preview} onClick={m.resetRun}>Reset scenario</button>
-                <button className="mc-btn" disabled={m.locked} onClick={() => void m.teardown()}>Tear down</button>
+                <button disabled={m.locked && !m.preview} onClick={m.resetRun}>Reset scenario</button>
+                <button disabled={m.locked} onClick={() => void m.teardown()}>Tear down</button>
               </div>
             )}
           </aside>

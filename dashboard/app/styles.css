@@ -342,3 +342,18 @@ main { max-width: 1330px; margin: 0 auto; padding: 30px 24px 42px; }
 .plant-brand { font-weight: 800; letter-spacing: .16em; color: #fbbf24; font-size: .95rem; }
 .plant-shell .fcc-right-col { height: auto; }
 .plant-h3 { font-size: .74rem; text-transform: uppercase; letter-spacing: .05em; color: #475569; margin: 14px 0 6px; }
+
+/* plant operations: dark industrial skin */
+.plant-shell { background: #0b1014; color: #d6e0e7; }
+.plant-shell .fcc-panel, .plant-shell .kpi-card { background: #141b21; border-color: #26333d; }
+.plant-shell .kpi-label, .plant-shell .fcc-panel-head p, .plant-shell .muted-note, .plant-shell .fcc-telemetry-grid dt, .plant-shell .kpi-card small, .plant-shell .plant-h3 { color: #8696a2; }
+.plant-shell .fcc-telemetry-grid div { border-color: #26333d; }
+.plant-shell .fcc-toolbar button, .plant-shell .fcc-toolbar select { background: #1a232b; color: #dbe3e8; border-color: #34444f; }
+.plant-shell .inv-chip { background: #1a232b; border-color: #26333d; } .plant-shell .inv-chip span { color: #8696a2; }
+.plant-shell .fcc-alarms li { background: #1a232b; border-color: #26333d; color: #dbe3e8; }
+.plant-shell .fcc-alarms li.alarm-critical { background: #3c1d1a; border-color: #6d2d28; color: #ffb4ab; }
+.plant-shell .fcc-alarms li.alarm-empty { color: #8696a2; }
+.plant-shell .fcc-fault-note { background: #3c1d1a; color: #ffb4ab; }
+.plant-shell .badge-ok { background: #16372a; color: #4cc38a; } .plant-shell .badge-danger { background: #3c1d1a; color: #ef5d4f; } .plant-shell .badge-warn { background: #3b2d12; color: #f2a93b; } .plant-shell .badge-accent { background: #1b2d4a; color: #6aa6ff; }
+.plant-shell .fcc-launch { color: #d6e0e7; }
+.plant-3d { height: min(62vh, 620px); min-height: 420px; }
