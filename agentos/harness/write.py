@@ -69,6 +69,7 @@ class _ToolRun:
     researched: bool = False
     slots: dict[SlotName, str] = field(default_factory=dict)
     slot_ok: dict[SlotName, bool] = field(default_factory=dict)  # last static check per written slot
+    slot_findings: dict[SlotName, list[str]] = field(default_factory=dict)
     cases: list[TestCase] = field(default_factory=list)
     artifact_events: list[UUID] = field(default_factory=list)
     failed_attempts: list[str] = field(default_factory=list)
@@ -362,6 +363,8 @@ class WriteHarness:
         state = self._workbench.state(action.tool)
         spec = state.spec.model_copy(update={"version": state.version})
         brief = " ".join(list(session.notes)[-4:])[:600]
+        if tool_run.slot_findings.get(action.slot):  # a redraft must fix the last check, not repeat it
+            brief = f"Your last {action.slot} failed its check: {'; '.join(tool_run.slot_findings[action.slot])[:400]}. {brief}"
         if session.phase == Phase.REPAIR and state.last_report:
             brief = f"Repair after failing tests: {str(state.last_report)[:400]} {brief}"
         outcome = await write_slot(session.model, spec, merge_research(tool_run.worker_research), action.slot,
@@ -383,13 +386,16 @@ class WriteHarness:
 
     async def _write_slot(self, action: WriteCode, session: LeadSession, tool_run: _ToolRun) -> None:
         if tool_run.slots.get(action.slot) == action.content:
-            session.reject(f"Slot {action.slot} already contains this code.")
+            todo = [n for n in BUILD_ORDER if n != "imports_extra" and n not in tool_run.slots]
+            hint = f" Next: write_code for {todo[0]}." if todo else " Next: write_tests, then start_tests."
+            session.reject(f"Slot {action.slot} already contains this code.{hint}")
             return
         previous = self._workbench.state(action.tool).version
         result = await self._workbench.write_slot(action.tool, action.slot, action.content)
         session.repair_count = self._workbench.state(action.tool).repairs
         tool_run.slots[action.slot] = action.content
         tool_run.slot_ok[action.slot] = bool(result.ok)
+        tool_run.slot_findings[action.slot] = [f.message for f in result.findings]
         tool_run.changed_since_test = True
         session.repeats.clear()
         event = self._events.emit("tool.code_written", phase=session.phase, payload={

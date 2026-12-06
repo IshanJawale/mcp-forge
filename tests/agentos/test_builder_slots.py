@@ -9,6 +9,7 @@ from uuid import uuid4
 import httpx
 
 from agentos.builder.fake import FakeWorkbench, pass_report
+from agentos.builder.static_checks import check_slot
 from agentos.events import EventBus
 from agentos.harness.write import WriteHarness
 from agentos.llm import FakeLLM, LLMClient, LLMResult, ModelsConfig
@@ -157,3 +158,26 @@ def test_a_cut_off_reply_is_rejected_with_a_shorter_reply_hint():
     reasons = [e.payload["reason"] for e in events if e.type == "action.rejected"]
     assert any("cut off at the token limit" in r for r in reasons)
     assert outcome.status == "submitted"
+
+
+def test_an_unchanged_redraft_points_to_the_next_slot():
+    again = {"type": "write_code", "tool": TOOL, "slot": "helpers"}
+    body = {"type": "write_code", "tool": TOOL, "slot": "tool_body", "content": "return {'refunded': 1}"}
+    actions = build_actions()
+    index = next(i for i, a in enumerate(actions) if a["type"] == "write_code")
+    actions[index:index + 1] = [again, again, body]
+    script = [LLMResult(text=json.dumps(a), model="lead", completion_tokens=1) for a in actions]
+    script.insert(index + 1, fenced("import os\nX = 1"))  # first redraft: fails the import check
+    script.insert(index + 3, fenced("import os\nX = 1"))  # second redraft: the same code again
+    script += [LLMResult(text=json.dumps(a), model="lead", completion_tokens=1) for a in (
+        {"type": "register_tool", "tool": TOOL}, {"type": "call_tool", "tool": TOOL, "args": {}},
+        {"type": "api_probe", "path": "/refunds", "params": {}},
+        {"type": "submit", "summary": "Done", "self_check": "Checked"})]
+    events = []
+    wb = FakeWorkbench(test_reports={TOOL: [pass_report("eligible", "repeatable", "count_all")]},
+                       slot_findings=lambda tool, slot, code: check_slot(tool, slot, code),
+                       call_results={TOOL: [{"refunded": 1}]})
+    asyncio.run(WriteHarness(FakeLLM(script), FakeDocs(), PublicProbe(), wb, EventBus(uuid4(), events.append))
+                .run(OBJECTIVE))
+    reasons = [e.payload["reason"] for e in events if e.type == "action.rejected"]
+    assert any("already contains this code. Next: write_code for" in r for r in reasons)
