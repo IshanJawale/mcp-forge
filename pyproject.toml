@@ -49,6 +49,7 @@ markers = [
 [tool.ruff]
 line-length = 110
 target-version = "py311"
+extend-exclude = ["blender", "demo-video"]   # offline asset/video tooling (run inside Blender or by hand), not project code
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]

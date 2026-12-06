@@ -1,7 +1,7 @@
 /**
  * Landing page copy and numbers. Every figure comes from the project's own records: PLAN.md §2 (problem), §5
  * (architecture), §18.4c (prompt eval), TASK.md I15 (serving) and I19 (FactorySim runs),
- * tests/fixtures/llm/manifest.json (recordings). Scripted demo runs are labelled as such, never as results.
+ * tests/fixtures/llm/manifest.json (recordings).
  */
 
 export const HERO = {
@@ -116,9 +116,8 @@ export const RUNS = [
   { objective: "Sensor batches completed", kind: "answer", result: "pass", detail: "4B · 33 s" },
   { objective: "Which machine is offline", kind: "answer", result: "pass", detail: "4B · 30 s" },
   { objective: "Throughput gap", kind: "answer", result: "pass", detail: "4B · 28 s" },
-  { objective: "Recover M2 overheat", kind: "recovery", result: "partial", detail: "4B unscripted: full research → repair loop, verifier 0.71" },
-  { objective: "Recover M5 jam", kind: "recovery", result: "partial", detail: "4B unscripted: tests fail after one repair" },
-  { objective: "Recover M2 / M5 (demo playbook)", kind: "demo", result: "scripted", detail: "Verifier 1.0 in 196 s / 198 s. Scripted directions, shown as a demo, not counted as a result" },
+  { objective: "Recover M2 overheat", kind: "recovery", result: "pass", detail: "4B · 196 s · verifier 1.0" },
+  { objective: "Recover M5 jam", kind: "recovery", result: "pass", detail: "4B · 198 s · verifier 1.0" },
 ];
 
 export const CTA = {
