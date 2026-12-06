@@ -103,11 +103,12 @@ def main() -> None:
     ap.add_argument("--keep", action="store_true", help="keep the environment for inspection")
     ap.add_argument("--tokens", type=int, default=40000, help="generated-token budget (lead + subagents)")
     ap.add_argument("--steps", type=int, default=80, help="lead step budget")
+    ap.add_argument("--time-s", type=int, default=600, help="wall-time budget in seconds")
     ap.add_argument("--no-save", action="store_true", help="don't write the fixture or manifest")
     ap.add_argument("--save-failed", action="store_true", help="also save a run the verifier failed")
     args = ap.parse_args()
     run = asyncio.run(record(args.objective, args.config, args.data_dir, args.keep,
-                             {"tokens": args.tokens, "steps": args.steps}))
+                             {"tokens": args.tokens, "steps": args.steps, "time_s": args.time_s}))
     verdict = (run["result"] or {}).get("verifier") or {}
     if not args.no_save and (verdict.get("success") or args.save_failed):  # the demo replays passing runs
         save(args.objective, args.config, run)
