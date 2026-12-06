@@ -119,6 +119,9 @@ def defined_functions(code: str) -> list[str]:
 # The slot contract (builder_slots.md): what each slot must define at top level for the next slots to call.
 SLOT_CONTRACT: dict[str, tuple[str, ...]] = {"auth_logic": ("get_token", "renew_token"),
                                              "request_logic": ("api_get", "get_all")}
+# The functions a slot owns, wherever the model writes them (api_write is optional, but still request_logic's).
+CONTRACT_OWNER: dict[str, str] = {name: slot for slot, names in SLOT_CONTRACT.items() for name in names} | {
+    "api_write": "request_logic"}
 
 
 def contract_findings(slot: SlotName, code: str, written: Mapping[str, str]) -> list[StaticFinding]:
@@ -138,6 +141,10 @@ def contract_findings(slot: SlotName, code: str, written: Mapping[str, str]) -> 
             f"define {', '.join(f'{n}()' for n in missing)} at the top level of {slot}")))
     earlier = {n.split("(", 1)[0]: s for s in SLOT_NAMES if s != slot and s in written
                for n in defined_functions(written[s])}
+    foreign = [n for n in names if CONTRACT_OWNER.get(n, slot) != slot and n not in earlier]
+    if foreign:
+        out.append(StaticFinding(rule="slot_contract", slot=slot, message=(
+            f"{', '.join(foreign)} belongs in {CONTRACT_OWNER[foreign[0]]}: do not define it in {slot}")))
     again = [n for n in names if n in earlier]
     if again:
         out.append(StaticFinding(rule="slot_contract", slot=slot, message=(

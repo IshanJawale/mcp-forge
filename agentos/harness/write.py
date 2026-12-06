@@ -305,7 +305,9 @@ class WriteHarness:
                         if session.phase == Phase.BUILD and tool_run.slot_ok.get(action.slot):
                             session.reject(f"Slot {action.slot} already passed its checks. {_next_step(tool_run)}")
                             continue
-                        if not action.content.strip() or self._lead_code_findings(action, tool_run):
+                        resent_failing = (tool_run.slot_ok.get(action.slot) is False
+                                          and action.content == tool_run.slots.get(action.slot))
+                        if not action.content.strip() or resent_failing or self._lead_code_findings(action, tool_run):
                             # Plain code per slot beats code inside JSON (PLAN §18.4c): redraft a failing lead draft.
                             drafted = await self._draft_slot(action, session, tool_run)
                             if drafted is None:

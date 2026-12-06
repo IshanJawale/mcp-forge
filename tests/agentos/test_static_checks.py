@@ -95,3 +95,23 @@ def test_every_reference_tool_passes_the_whole_tool_checks():
     tools = [(ref.spec, ref.slots) for ref in FACTORY.values()] + list(KNOWN_GOOD.values())
     for spec, slots in tools:
         assert check(spec, slots, check_slot)[1] == [], spec.tool_name
+
+
+def test_a_contract_function_written_in_an_earlier_slot_is_blamed_on_that_slot():
+    """The guided 4B run (TASK I19): helpers defined a placeholder get_token, and the rejection was put on
+    auth_logic, the slot that owns it, which then rewrote correct code 71 times."""
+    from agentos.builder.template import check
+    from hidden.factorysim.tools import REFERENCE
+
+    ref = next(iter(REFERENCE.values()))
+    helpers = ref.slots.get("helpers", "") + "\n\ndef get_token():\n    return 'placeholder'\n"
+    _, findings = check(ref.spec, {**ref.slots, "helpers": helpers}, check_slot)
+    assert [(f.rule, f.slot) for f in findings] == [("redefined_name", "helpers")]
+    assert "auth_logic defines it" in findings[0].message
+
+
+def test_the_slot_contract_names_the_owner_of_a_misplaced_function():
+    from agentos.subagents.prompting import contract_findings
+
+    findings = contract_findings("helpers", "def get_token():\n    return 'x'\n", {})
+    assert [f.message for f in findings] == ["get_token belongs in auth_logic: do not define it in helpers"]

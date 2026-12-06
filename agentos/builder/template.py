@@ -29,6 +29,10 @@ from pydantic import BaseModel
 
 from agentos.schemas.tools import SLOT_NAMES, SlotName, StaticFinding, ToolSpec
 
+# Which slot owns a contract function (agentos/subagents/prompting.py SLOT_CONTRACT; kept here to avoid a cycle).
+_CONTRACT_OWNER = {"get_token": "auth_logic", "renew_token": "auth_logic",
+                   "api_get": "request_logic", "get_all": "request_logic", "api_write": "request_logic"}
+
 TEMPLATE_DIR = Path(__file__).resolve().parents[2] / "templates"
 TEMPLATE_NAME = "server.py.j2"
 Checker = Callable[[str, SlotName, str], list[StaticFinding]]  # S13: check_slot(tool, slot, code)
@@ -224,8 +228,16 @@ def check(spec: ToolSpec, slots: Mapping[str, str], checker: Checker | None = No
                     slot = _slot_of(row, rendered)
                     line = row - rendered.slot_lines[slot][0] + 1 if slot else row
                     if code == "F811":
+                        found = re.search(r"`(\w+)` from line (\d+)", message)
+                        name, first = (found.group(1), int(found.group(2))) if found else ("", 0)
+                        first_slot = _slot_of(first, rendered)
+                        owner = _CONTRACT_OWNER.get(name)
+                        if owner and slot == owner and first_slot and first_slot != owner:
+                            # the stray copy is the earlier one (say get_token in helpers): blame that slot
+                            slot, line = first_slot, first - rendered.slot_lines[first_slot][0] + 1
+                        where = f"{owner} defines it" if owner else "another slot already defines it"
                         findings.append(StaticFinding(rule="redefined_name", slot=slot, line=line, message=(
-                            f"{message}: another slot already defines it, so call it instead of defining it again")))
+                            f"`{name}` is defined twice: {where}, so remove it here and call it instead")))
                     else:
                         findings.append(StaticFinding(rule="undefined_name", slot=slot, line=line,
                                                       message=f"{message} (define it or use the name you assigned)"))

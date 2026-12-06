@@ -36,6 +36,7 @@ class Question:
     key: str
     text: str
     query: str
+    also: str | None = None  # a second retrieval (its top chunk), e.g. the rules for the endpoint question
 
 
 @dataclass(frozen=True)
@@ -50,8 +51,9 @@ class Answer:
 def questions_for(task: str) -> list[Question]:
     """The fixed research questions for one write objective; only the retrieval queries depend on it."""
     return [
-        Question("endpoints", "Which documented endpoints (method and full path) make the change this objective "
-                 "needs? Name each one.", task),
+        Question("endpoints", "Which documented write endpoints (method and full path) can make the change this "
+                 "objective needs? Name each one. Leave out any endpoint the rules in the docs forbid for it.",
+                 task, also=f"{task} rules must not forbidden"),
         Question("auth", "How does every request authenticate? Name the exact header or token flow.",
                  "authentication API key header token"),
         Question("rules", "Which rules, limits or safety constraints must the change respect?",
@@ -72,6 +74,9 @@ async def ask(
     """One scoped researcher: retrieve for its question, answer in one note, cite only what it was shown."""
     try:
         chunks = docs.search(question.query, 3)
+        if question.also:
+            seen = {chunk.chunk_id for chunk in chunks}
+            chunks += [chunk for chunk in docs.search(question.also, 3) if chunk.chunk_id not in seen][:1]
     except DocsError:
         chunks = []
     events.emit("subagent.spawned", agent_id=agent_id, phase=Phase.RESEARCH, payload={
