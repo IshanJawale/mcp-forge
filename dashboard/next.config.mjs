@@ -8,10 +8,19 @@ if (!["127.0.0.1", "localhost", "[::1]"].includes(control.hostname) ||
   throw new Error("FORGE_CONTROL_URL must be a loopback HTTP origin");
 }
 
+// Two surfaces share this code base and run as two independent servers (see scripts/run.mjs):
+//   mission (default, :3100): FORGE Mission Control, the AI side
+//   plant   (:3200): FactorySim plant operations, the application side; "/" serves /plant
+const plant = process.env.FORGE_SURFACE === "plant";
+
 export default {
   outputFileTracingRoot: root,
   turbopack: { root },
+  distDir: plant ? ".next-plant" : ".next",
   async rewrites() {
-    return [{ source: "/control/:path*", destination: `${control.origin}/:path*` }];
+    return {
+      beforeFiles: plant ? [{ source: "/", destination: "/plant" }] : [],
+      afterFiles: [{ source: "/control/:path*", destination: `${control.origin}/:path*` }],
+    };
   },
 };

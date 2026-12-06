@@ -24,7 +24,10 @@ FactorySim is the live demo app (PLAN §17.6). The Control Centre drives **real,
   - `GET /factory/{env}/tools` lists the session's registry.
   - Before a run, the clock is stopped and staging is synced to live. During a run, `env.twin` events go into the session log.
 - **Launcher** (`experiments/control.py`): runs the objective in the isolated harness, settles the plant, then calls the hidden verifier. `--replay-demo` plays recordings (`tests/fixtures/llm/manifest.json`), and `env.twin` events animate the plant.
-- **Frontend:** `dashboard/app/factory-control-centre.tsx`, `isometric-factory.tsx`, `factory-twin.ts`. Routes: `/` (Control Centre), `/operator` (ShopSim), `/replay`.
+- **Frontend, two independent surfaces** (same `dashboard/` code, separate servers and build dirs):
+  - **FORGE Mission Control** `:3100` (`npm run dev -- -p 3100`), route `/`: `app/mission/`. Factory and Intelligence views share one chat/session/event stream (`use-mission.ts`); `model.ts` derives intel graph, Tool Forge state, diffs and the incident beat purely from real events (tests in `tests/mission.test.ts`). Tool Forge opens by itself on the first `tool.spec_written`. Presentation mode (fullscreen, camera on the failed machine, optional warning sound, before/after summary, keys Space/V/F/Esc). `Preview run` plays labelled synthetic events (`preview.ts`) for rehearsal; real runs never use it.
+  - **FactorySim Plant Operations** `:3200` (`npm run dev:plant -- -p 3200`), route `/plant`: the application alone (machines, clock, fault injection, alarms). Uses only `/control/factory/*` and `/environments`; no agent/session/chat code.
+  - Old combined UI kept at `/factory`; also `/operator` (ShopSim), `/replay`.
 
 ## 2. Run the demo (Ishan's laptop)
 ```sh
@@ -49,7 +52,13 @@ One session per environment: tear down and launch again for another run.
 - `tests/agentos/test_apps.py`, `tests/agentos/test_factory_control.py`: app-awareness, twin view, mirrored faults, operator locks, staging sync, chat mapping, `env.twin` events, replay.
 - `dashboard`: `npx tsc --noEmit`, `npm test`, `npm run build`.
 
-## 4. Next
+## 4. Mission Control: remaining integration
+- No LLM-judge events exist in the backend; the node is a labelled ghost. Wire it when a judge emits events.
+- Decision controller shows `source` per decision (rules today, LLM later).
+- Replay recordings are failed 4B runs (budget_exhausted); a successful live recording would make the best demo. Preview shows the full success path, clearly labelled synthetic.
+- Presentation summary "before" is the plant snapshot at session start.
+
+## 5. Next
 - A live 4B (`builder-medium`) run on `factorysim-recover-m2-overheat`, recorded into the replay manifest.
 - Recoveries for more machines: M6 has no safe recovery in the engine today.
 - `SimEnv.fault()` / `clock()` helpers, so `FactoryControl` doesn't call `_admin_call` directly.

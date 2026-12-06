@@ -32,6 +32,14 @@ const NODE_POS: Record<string, [number, number]> = {
   "FINISHED-GOODS": [11.6, 2.3],
 };
 
+export const FULL_VIEW = { x: 290, y: 40, w: 760, h: 430 } as const;
+
+/** Screen-space (SVG) position of a machine or junction, for camera targets. */
+export function nodeScreen(id: string): [number, number] | null {
+  const pos = NODE_POS[id];
+  return pos ? iso(pos[0], pos[1], 14) : null;
+}
+
 function beltPathPoints(belt: ConveyorBelt): [number, number][] {
   if (belt.id === "C-X12") {
     const a = iso(...NODE_POS["J2-XOVER-1"], 4);
@@ -147,10 +155,20 @@ export default function IsometricFactory({
   snapshot,
   selectedMachineId,
   onSelectMachine,
+  viewBox = "290 40 760 430",
+  highlight = [],
+  paused = false,
+  showLegend = true,
 }: {
   snapshot: FactorySnapshot;
   selectedMachineId: string | null;
   onSelectMachine: (id: string) => void;
+  /** SVG viewBox, so a camera can pan and zoom without remounting the scene. */
+  viewBox?: string;
+  /** Machine ids to ring (for example the failed machine or the ones the agent is investigating). */
+  highlight?: string[];
+  paused?: boolean;
+  showLegend?: boolean;
 }) {
   const j2 = snapshot.junctions.find((j) => j.id === "J2-XOVER-1");
   const j3 = snapshot.junctions.find((j) => j.id === "J3-XOVER-2");
@@ -183,8 +201,8 @@ export default function IsometricFactory({
   const cB3Tap = iso(6.6, 3.7, 4);
 
   return (
-    <div className="iso-stage">
-      <svg viewBox="60 40 960 475" className="iso-svg" role="img" aria-label="Interactive 2.5D electronics factory floor">
+    <div className={`iso-stage${paused ? " iso-paused" : ""}`}>
+      <svg viewBox={viewBox} className="iso-svg" role="img" aria-label="Interactive 2.5D electronics factory floor">
         <defs>
           <filter id="fault-glow" x="-40%" y="-40%" width="180%" height="180%">
             <feGaussianBlur stdDeviation="4" result="blur" />
@@ -315,6 +333,9 @@ export default function IsometricFactory({
               className="iso-machine-group"
               filter={isFailed ? "url(#fault-glow)" : undefined}
             >
+              {highlight.includes(m.id) && (
+                <ellipse cx={mx} cy={my + 6} rx={52} ry={27} fill="none" stroke="#f59e0b" strokeWidth={3} className="iso-focus-ring" />
+              )}
               {selected && (
                 <ellipse cx={mx} cy={my + 6} rx={44} ry={22} fill="none" stroke="#2563eb" strokeWidth={2.5} strokeDasharray="5 3" />
               )}
@@ -390,8 +411,7 @@ export default function IsometricFactory({
           })}
       </svg>
 
-      {/* Compact Legend */}
-      <div className="iso-legend">
+      {showLegend && <div className="iso-legend">
         <span><i style={{ background: "#16a34a" }} /> Operational</span>
         <span><i style={{ background: "#dc2626" }} /> Failed / Jammed</span>
         <span><i style={{ background: "#f59e0b" }} /> Overloaded / Queued</span>
@@ -399,7 +419,7 @@ export default function IsometricFactory({
         <span><i style={{ background: "#2563eb" }} /> PCB-CTRL</span>
         <span><i style={{ background: "#0d9488" }} /> SENSOR-MOD</span>
         <span><i style={{ background: "#4f46e5" }} /> PWR-BOARD</span>
-      </div>
+      </div>}
     </div>
   );
 }

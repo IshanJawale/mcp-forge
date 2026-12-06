@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import "./styles.css";
+import "./mission.css";
 
 export const metadata: Metadata = {
-  title: "FORGE | Factory Control Centre",
-  description: "Autonomous self-extending multi-agent digital twin for industrial factory recovery.",
+  title: "FORGE | Mission Control",
+  description: "An AI system that learns an application from its docs, forges its own tools and acts on the plant.",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

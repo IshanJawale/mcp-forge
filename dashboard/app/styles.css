@@ -336,3 +336,9 @@ main { max-width: 1330px; margin: 0 auto; padding: 30px 24px 42px; }
 .launch-card:disabled { opacity: .55; cursor: default; }
 .launch-card span { font-size: .72rem; color: #2563eb; font-weight: 600; }
 .launch-card small { color: #526375; font-size: .74rem; line-height: 1.4; }
+
+/* ---- FactorySim plant operations (own surface, port 3200) ---- */
+.plant-topbar { background: #1f2a24; border-bottom-color: #34463a; }
+.plant-brand { font-weight: 800; letter-spacing: .16em; color: #fbbf24; font-size: .95rem; }
+.plant-shell .fcc-right-col { height: auto; }
+.plant-h3 { font-size: .74rem; text-transform: uppercase; letter-spacing: .05em; color: #475569; margin: 14px 0 6px; }

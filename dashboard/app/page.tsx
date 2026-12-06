@@ -1,5 +1,5 @@
-import FactoryControlCentre from "./factory-control-centre";
+import MissionControl from "./mission/mission-control";
 
 export default function Page() {
-  return <FactoryControlCentre />;
+  return <MissionControl />;
 }
