@@ -36,6 +36,9 @@ Checker = Callable[[str, SlotName, str], list[StaticFinding]]  # S13: check_slot
 # Names the template defines and the slots must not redefine at module level.
 RESERVED = frozenset({"mcp", "client", "ToolError", "_envelope", "_run", "BASE_URL", "API_KEY", "log",
                       "json", "logging", "os", "sys", "time", "uuid", "httpx", "MCPServer"})
+# Extra modules `imports_extra` may import (PLAN §13.4 allowlist minus what the template already imports,
+# which slots must not re-import: see RESERVED). The S13 checker enforces it; the prompts show it.
+IMPORT_ALLOWLIST = ("datetime", "re", "math", "typing", "pydantic")
 _JSON_TYPES = {"string": "str", "integer": "int", "number": "float", "boolean": "bool", "array": "list",
                "object": "dict"}
 _FENCE = re.compile(r"^\s*```[a-zA-Z0-9_+-]*\s*\n(.*?)\n\s*```\s*$", re.S)
@@ -62,6 +65,37 @@ def normalize_slot(content: str) -> str:
     return "\n".join(lines)
 
 
+def unwrap_tool_body(code: str, tool_name: str) -> str:
+    """Small models often write `tool_body` as the whole function. If the slot is exactly one `def` of the
+    tool (or of `_run`), keep only its body; anything else is left as written for the checks to report."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return code
+    if len(tree.body) != 1 or not isinstance(fn := tree.body[0], ast.FunctionDef) or fn.name not in {tool_name, "_run"}:
+        return code
+    lines = code.splitlines()
+    return textwrap.dedent("\n".join(lines[fn.body[0].lineno - 1:fn.end_lineno])).strip("\n")
+
+
+TEMPLATE_MODULES = frozenset({"json", "logging", "os", "sys", "time", "uuid", "httpx"})
+_REDUNDANT_IMPORT = re.compile(r"^import\s+(\w+(?:\s*,\s*\w+)*)\s*$")
+
+
+def drop_template_imports(code: str) -> str:
+    """Drop top-level `import json` / `import time, uuid` lines for modules the template already imports.
+    They are no-ops (same module, same name), but would trip the reserved-name check. Anything that
+    rebinds a name differently (`from json import loads`, `import json as j`) is left for the checks."""
+    kept = [line for line in code.splitlines()
+            if not ((m := _REDUNDANT_IMPORT.match(line)) and {n.strip() for n in m.group(1).split(",")} <= TEMPLATE_MODULES)]
+    return "\n".join(kept)
+
+
+def _slot_code(slot: str, content: str, tool_name: str) -> str:
+    code = drop_template_imports(normalize_slot(content))
+    return unwrap_tool_body(code, tool_name) if slot == "tool_body" else code
+
+
 def signature(input_schema: Mapping[str, Any]) -> tuple[str, str]:
     """JSON Schema properties → (`a: str, b: int | None = None`, `a=a, b=b`). Required params come first."""
     props: Mapping[str, Any] = input_schema.get("properties", {}) or {}
@@ -86,13 +120,14 @@ def signature(input_schema: Mapping[str, Any]) -> tuple[str, str]:
 
 def _env() -> Environment:
     return Environment(loader=FileSystemLoader(TEMPLATE_DIR), undefined=StrictUndefined, keep_trailing_newline=True,
-                       autoescape=False)  # nosec B701: renders Python source, not HTML
+                       autoescape=False)  # nosec B701  # renders Python source, not HTML
 
 
 def render(spec: ToolSpec, slots: Mapping[str, str]) -> RenderedTool:
     """Render server.py from the spec and the slots written so far (unwritten slots get placeholders)."""
     sig, call_args = signature(spec.input_schema)
-    body = {name: normalize_slot(slots[name]) if slots.get(name) else _EMPTY[name] for name in SLOT_NAMES}
+    body = {name: _slot_code(name, slots[name], spec.tool_name) if slots.get(name) else _EMPTY[name]
+            for name in SLOT_NAMES}
     body["tool_body"] = textwrap.indent(body["tool_body"], "    ")
     source = _env().get_template(TEMPLATE_NAME).render(spec=spec, slots=body, signature=sig, call_args=call_args)
     lines = source.splitlines()
@@ -150,7 +185,7 @@ def check(spec: ToolSpec, slots: Mapping[str, str], checker: Checker | None = No
     for slot in SLOT_NAMES:
         if not slots.get(slot):
             continue
-        code = normalize_slot(slots[slot])
+        code = _slot_code(slot, slots[slot], spec.tool_name)
         tree, error = _parse_slot(slot, code)
         if error:
             findings.append(error)

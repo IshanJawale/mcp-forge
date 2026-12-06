@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-AgentOS (AIP-2 project) studies whether **small local models (~0.8B) can learn an unseen application from its docs and build their own MCP tools**. A fake app (SimApp) runs in Docker with an API, docs (the RAG base) and realistic traps. Our from-scratch harness drives the model through research → spec → build → test → repair → execute. The model can start parallel subagents, and a local Decision LLM controls the workflow. A hidden verifier checks the app's database. We compare ~0.8B vs 7–9B, with and without the harness.
+AgentOS (AIP-2 project) studies whether **small local models (~0.8B) can learn an unseen application from its docs and build their own MCP tools**. A fake app (SimApp) runs in Docker with an API, docs (the RAG base) and realistic traps. Our from-scratch harness drives the model through research → spec → build → test → repair → execute. The model can start parallel subagents, and a local Decision LLM controls the workflow. A hidden verifier checks the app's database. We compare ~0.8B vs 4B vs 7–9B, with and without the harness; **Qwen3.5 4B Q3_K_M is the primary model** for development and the demo (PLAN §18.4c).
 
 - **[PLAN.md](PLAN.md)** is the source of truth for architecture, schemas, experiments and roadmap. Read the relevant section first, and update it in the same change when the design moves.
 - **[AGENT.md](AGENT.md)** covers the action schema, lead agent, subagent archetypes, controller and naive baseline. Read it before touching agent behaviour or prompts.
@@ -15,7 +15,7 @@ AgentOS (AIP-2 project) studies whether **small local models (~0.8B) can learn a
 
 ## Status
 - **Built:** `simapp/` (ShopSim app, admin API, CLI, verifier utils, 32-page docs, 8 objectives), `hidden/shopsim/` (verifiers, reference client + solutions, doc drift list), `tests/simapp/`, `docker/simapp.Dockerfile`, `docker-compose.yml` (SimApp + `inference` profile).
-- **Built in `agentos/`:** contracts + fakes (`schemas/tools.py`, `builder/`, `rag/`), `rag/hybrid.py` HybridDocs (BM25 + bge-small + RRF, the real docs index; `--docs hybrid` is the CLI default), `env/` SimEnv (reset, snapshot, version, GET probe, clean-start check, injected verifier) + Env Manager (`manager.py` contract, `FakeEnvManager`, `DockerEnvManager`: per-session app + agent environments, `run_objective`), `sandbox/service.py` broker HTTP API + `RemoteBroker`, `docker/agent.Dockerfile` (harness + broker images), `rag/corrections.py` (evidence-checked corrections), `builder/template.py` + `templates/server.py.j2` (tool template, per-slot re-check), `sandbox/` Sandbox Broker + `mcp_client/` (generated tools run hardened on `agentos_sim`, reached over MCP), `builder/runner.py` (tests-as-data runner + built-in tests), `builder/sandboxed.py` SandboxWorkbench (the real Workbench: repair limit, attempt history, per-version provenance), `docker/sandbox.Dockerfile` (locked deps), and Soham's `llm/`, `events/`, `schemas/actions.py`, read-only harness.
+- **Built in `agentos/`:** contracts + fakes (`schemas/tools.py`, `builder/`, `rag/`), `rag/hybrid.py` HybridDocs (BM25 + bge-small + RRF, the real docs index; `--docs hybrid` is the CLI default), `env/` SimEnv (reset, snapshot, version, GET probe, clean-start check, injected verifier) + Env Manager (`manager.py` contract, `FakeEnvManager`, `DockerEnvManager`: per-session app + agent environments, `run_objective`), `sandbox/service.py` broker HTTP API + `RemoteBroker`, `docker/agent.Dockerfile` (harness + broker images), `rag/corrections.py` (evidence-checked corrections), `builder/template.py` + `templates/server.py.j2` (tool template, per-slot re-check), `sandbox/` Sandbox Broker + `mcp_client/` (generated tools run hardened on `agentos_sim`, reached over MCP), `builder/runner.py` (tests-as-data runner + built-in tests), `builder/sandboxed.py` SandboxWorkbench (the real Workbench: repair limit, attempt history, per-version provenance), `docker/sandbox.Dockerfile` (locked deps), `subagents/prompts/` + `subagents/prompting.py` (builder/test_writer/debugger prompts, slot contract; scored by `experiments/prompt_eval.py`, PLAN §18.4c), and Soham's `llm/`, `events/`, `schemas/actions.py`, read-only harness.
 - **Planned:** the rest of `agentos/`, `appforge/`, `templates/`, `config/`, `experiments/`, `dashboard/`.
 - See `simapp/README.md` before changing ShopSim. Never "fix" the intentional doc drift.
 
@@ -42,6 +42,7 @@ Working now:
 uv sync
 uv run pytest                                  # all tests (no Docker/LLM needed), ~1 min
 uv run ruff check .
+uv run bandit -r agentos simapp experiments appforge -ll -q   # security scan; reviewed exceptions: `# nosec <id>  # reason`
 uv run simapp serve                            # ShopSim: API :8000, admin :9000 (X-Admin-Token)
 uv run simapp snapshot --out data/seed42.json
 docker compose up -d simapp-live simapp-staging
@@ -76,7 +77,7 @@ cd dashboard && npm install && npm run dev
 - `.env` is gitignored. The SimApp API key is a fake task credential. No real API keys are used anywhere in the project.
 
 ## Hard rules
-- **Local models only, zero API spend.** Never add paid or frontier LLM APIs, their SDKs, or API-key configs. `LLMClient` talks only to local OpenAI-compatible servers (llama.cpp; the optional HPC fallback) listed in `config/models.yaml`. Builder = Qwen (~0.8B / 7–9B); decision LLM = Llama 3.2 1B (alt 3B); extension: the local decision model Laya, fine-tuned on our decision points (PLAN §11.4, onnxruntime in-process). Cost is controlled through step/token/GPU-hour budgets.
+- **Local models only, zero API spend.** Never add paid or frontier LLM APIs, their SDKs, or API-key configs. `LLMClient` talks only to local OpenAI-compatible servers (llama.cpp; the optional HPC fallback) listed in `config/models.yaml`. Builder = Qwen3.5 (4B Q3_K_M primary; ~0.8B and 9B for comparison); decision LLM = Llama 3.2 1B (alt 3B); extension: the local decision model Laya, fine-tuned on our decision points (PLAN §11.4, onnxruntime in-process). Cost is controlled through step/token/GPU-hour budgets.
 - **Generated code never runs on the host.** Only in sandbox containers on the session's internal sim network (no internet), started by the Sandbox Broker. The harness never gets Docker access.
 - **Every trial starts from scratch:** fresh app, harness and sandbox containers, with the clean start verified (PLAN §14.1). Carry-over happens only when the experiment config names it.
 - The agent must never access the SimApp DB, admin port, verifier or `hidden/`. Keep it that way in compose files, mounts and RAG indexing.
@@ -95,3 +96,4 @@ cd dashboard && npm install && npm run dev
 - LLM-dependent tests use recorded responses (replay log); live-model tests are marked `@pytest.mark.llm`.
 - Prompts live in `agentos/**/prompts/*.md`, follow the AGENT.md skeletons, and stay short (small-model budget).
 - Keep changes small, and reference the PLAN.md section they implement.
+- **CI (GitHub Actions):** `ci.yml` runs ruff, bandit, pytest (3.11 + 3.12) and policy checks (no `hidden` imports or mounts, no LLM SDKs in `uv.lock`, no AI co-author lines) on every PR; `docker.yml` builds the images and runs the `docker` tests when container-related paths change (or by hand). Keep both green before merging.

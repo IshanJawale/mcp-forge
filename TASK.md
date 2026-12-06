@@ -6,7 +6,7 @@ estimates and the reasons behind the split; **[PLAN.md](PLAN.md)** keeps the des
 **Keep it current:** update the row in the same PR that changes the work (status, PR number, note).
 Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (say on what) · 💡 extension.
 
-*Last updated: 2026-12-05 (week 1).*
+*Last updated: 2026-12-06 (week 1).*
 
 ---
 
@@ -14,7 +14,7 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 
 | Who | Next up | Why it's first |
 |---|---|---|
-| Ishan | I10 prompts (`builder`, `test_writer`, `debugger`), tuned on live 0.8B runs; then I12 AppForge | environment, reference tools and experiment runner are done; the Tool Factory now needs its prompts |
+| Ishan | I18 medium profile (4B Q3_K_M, primary model), then I12 AppForge | 4B is now the primary model (PLAN §18.4c): it needs its own serving profile, measured `-np 4` for subagents, and recordings before Soham builds on it |
 | Soham | S7–S9: prompts, subagent manager and controller | The single-lead write path is wired to the isolated session broker. Live objective acceptance is still pending. |
 | Soham | Control API and dashboard integration (S11–S12, S14) | Connect the replay and Tool Studio to real session artifacts when the APIs are ready. |
 | Both | Decide the open questions on PR #10 (FactorySim) | blocks the demo-app plan |
@@ -28,7 +28,7 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | Week 1 | **M0 Contracts** | ✅ | fakes exist; 0.8B gives a valid action; `SimEnv` works. Read-only agent solved `shopsim-platinum-maharashtra` on a clean Docker app (verifier PASS) |
 | Week 4 | **M1 Read-only** | 🟡 | real harness + real RAG + `api_probe`: 7–9B answers L1. Real RAG ✅; 0.8B and **9B both answer L1 (verifier PASS)** with the read-only harness ✅; waiting on Soham's real harness (S3–S6) |
 | Week 6 | **M2 Tool built** | ⏳ | 7–9B solves `shopsim-delay-compensation` (L3) with ≥1 repair; 0.8B solves L1–L2 |
-| Week 8 | **M3 Full system** | ⏳ | FSD-S end to end with subagents + Decision LLM; dashboard replay |
+| Week 8 | **M3 Full system** | ⏳ | FSD-M (4B, primary) end to end with subagents + Decision LLM; dashboard replay |
 | Week 9 | **M4 Generated apps** | ⏳ | AppForge seeds through the full system; v2 self-heal on ShopSim |
 | Week 10 | **M5 Demo rehearsal 1** | ⏳ | frontend only: Launch App → Launch Agent → Run objective → verdict → results; v2 switch |
 
@@ -46,6 +46,7 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | Week-1 contracts + fakes (`ToolSpec`/tests/reports, `Workbench` + `ToolLedger`, `DocsIndex` + chunker) | ✅ | PR #2 |
 | Hardware split: GPU work on Ishan's laptop, Soham CPU-only | ✅ | PR #6 |
 | A1 poster (first version) | ✅ | canvas artifact; FORGE version in `poster/` (not committed yet) |
+| CI: GitHub Actions (ruff, bandit, pytest 3.11/3.12, policy checks; Docker integration on container changes), Dependabot for actions, PR template | ✅ | PR #27, `.github/` |
 
 ---
 
@@ -60,7 +61,7 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | I6 | Sandbox Broker + MCP client (streamable HTTP) | ✅ | PR #15. Renders + re-checks bundles itself, fixed hardened profile, session labels + leak check, dev relay; known-good tool returns 13 from staging through MCP; isolation tested. Broker HTTP API + per-session networks come with I14 |
 | I7 | Tests-as-data runner + built-in tests + failure normalisation | ✅ | PR #16. Known-good tool 7/7 on staging; 3 broken variants fail the right tests; staging resets + change counts through the broker |
 | I9 | Repair mechanics: frozen tests/spec, slot patching, version bumps | ✅ | PR #17. Repair limit (5/spec), attempt history, per-version provenance; real `SandboxWorkbench` (Docker: broken tool → repair → register → live answer 13). Soham: `Workbench.history()` + `repair_limit` are new in the contract |
-| I10 | Prompts: `builder`, `test_writer`, `debugger` | ⏳ | tuned with live runs on the laptop |
+| I10 | Prompts: `builder`, `test_writer`, `debugger` | ✅ | PR #25. Slot-by-slot plain-code builder with a slot contract, test_writer + debugger prompts, `experiments/prompt_eval.py` on hidden references; 10-model quantization study (PLAN §18.4c). 9B best (14/25 tests), but no tool fully passes yet: the next lever is the repair loop. Soham: `LLMClient` now sends the OpenAI `response_format` shape and has `repeat_penalty` |
 | I11 | Hidden reference tool set ("tool validity") | ✅ | PR #21. 8 reference tools, one per objective; every one passes its suite on staging and the hidden verifier on live through the SandboxWorkbench. Timeouts raised to 60 s / 120→300 s (`config/harness.yaml`) for the write rate limit |
 | I12 | AppForge: generated apps, docs, objectives, solvability check | ⏳ | 3 weeks; dev/test seeds kept apart |
 | I13 | Experiment runner: grid, budgets, laptop scheduling, aggregation | ✅ | PR #20. One size per batch (guarded), resumable atomic per-trial JSON, `--aggregate-only`, bootstrap CI + McNemar; real N-S trial PASS. Harness flags take effect with S3–S9 |
@@ -68,6 +69,7 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | I15 | GPU model serving (CUDA llama.cpp, small/large profiles, 9B checkpoint) | ✅ | PR #8, #12. Small 257 tok/s, 3.1 GB; large 58 tok/s, 5.7 GB. VM crash fixed with `--load-mode none` (PLAN §15.1) |
 | I16 | Live runs + recordings for both tracks | 🟡 | PR #8, #12. Recorder + replay ✅; 0.8B and 9B recordings ✅ (each: 1 pass, 2 budget-exhausted; 9B replies bit-identical across sessions). Ongoing: milestone live checks |
 | I17 | 💡 Laya decision model: dataset, fine-tune, evaluate | ⏳ | PLAN §11.4; weeks 7–9; needs S9 decision logging |
+| I18 | Primary model: medium profile (Qwen3.5 4B Q3_K_M) for the lead + subagents | ⏳ | Decided 2026-12-06 (PLAN §18.4c). Measure `-np 4` for 0.8B / 4B / 9B; `gpu-medium.env` + `builder-medium`; drop the temporary `quant-*` / `ollama-coder30b-*` entries; prompt eval under 4 concurrent slots; N-M / FSD-M configs; 4B recordings for Soham |
 
 ## Soham: agent brain and demo surface
 
@@ -92,7 +94,7 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 
 | Task | Status |
 |---|---|
-| Grid runs (Ishan's laptop; 7–9B overnight) | ⏳ |
+| Grid runs (Ishan's laptop; 7–9B overnight; adds N-M / FSD-M for the 4B primary model) | ⏳ |
 | Decision labelling: ~200 points, two blind labellers | ⏳ |
 | Analysis + report sections | ⏳ |
 | Demo (Ishan's laptop) | ⏳ |
@@ -107,3 +109,5 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | `poster/` (FORGE poster sources + renders) not committed | ⏳ commit sources, ignore `poster/out/` | Ishan |
 | Delete the merged `soham/read-only-harness` branch | ⏳ | Soham |
 | PR #9 asks for S9: `Decider` interface + full `ControllerState` logging | 🟡 Interface and lead decision traces are implemented. Grid capture is pending. | Soham |
+| Primary model is now 4B Q3_K_M: develop against `builder-medium` recordings once I18 lands; subagent limit (3) must match the profile's `-np` | ⏳ tell Soham | Ishan → Soham |
+| PR #25 changed `LLMClient` (OpenAI `response_format` shape, `repeat_penalty`) | ⏳ tell Soham | Ishan → Soham |

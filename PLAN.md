@@ -2,6 +2,7 @@
 
 > **Small local models that read an unfamiliar application's documentation, build their own MCP tools, break them, and fix them.**
 > A from-scratch agent harness lets a ~0.8B model learn an application it has never seen, decide when to run subagents in parallel, build MCP tools, debug them against realistic failures, and complete the objective, all inside a reproducible Docker environment.
+> **Primary model (decided 2026-12-06, §18.4c):** Qwen3.5 **4B Q3_K_M** for development, the demo and the main full-system runs; ~0.8B and 9B are the comparison points.
 
 This is the single source of truth for the design. Companion docs:
 - [AGENT.md](AGENT.md): runtime agents, the action schema, prompts, subagent and decision rules
@@ -514,6 +515,17 @@ class ToolSpec(BaseModel):
 The template supplies the MCP server boilerplate (MCP Python SDK 2.x, pinned in `docker/sandbox-requirements.txt`), an `httpx` client built from env vars (base URL, API key), an error envelope and logging. **The agent must write auth, pagination, retries, idempotency and filtering itself.** Otherwise the traps would be trivial. Slots:
 `imports_extra` (from an allowlist) · `helpers` · `auth_logic` · `request_logic` · `tool_body`
 
+**Slot contract (builder prompt, TEAM I10).** The builder prompt fixes an interface for the slots:
+- `auth_logic` defines `get_token()` and `renew_token()`;
+- `request_logic` defines `api_get(path, params)` and `get_all(path, params)`, plus `api_write(method, path, body)` for write tools;
+- `tool_body` calls them.
+
+How each function handles a trap is still the model's own code, which it writes from its notes. The contract only tells the model what to define where; a first 0.8B probe without it wrote the whole tool into every slot.
+
+**Harness normalisation:**
+- A `tool_body` written as the whole `def <tool>(...)` is unwrapped to its body (`template.unwrap_tool_body`).
+- Each builder step has a slot-sized output budget (`prompting.SLOT_MAX_TOKENS`).
+
 ```python
 # server.py (rendered)
 from mcp.server.mcpserver import MCPServer   # SDK 2.x name for FastMCP
@@ -668,9 +680,10 @@ These are Docker integration tests (`-m docker`). They gate every Env Manager ch
 
 | Role | Default | Serving | Notes |
 |---|---|---|---|
-| Builder / lead / subagents (small) | Qwen3.5 ~0.8B instruct, GGUF Q8_0 (and Q4_K_M for the optional quantisation study) | llama.cpp `llama-server` (OpenAI-compatible, `json_schema` grammar, `-np 4` parallel slots) | the demo model; ≈1 GB VRAM |
+| Builder / lead / subagents (small) | Qwen3.5 ~0.8B instruct, GGUF Q8_0 (and Q4_K_M for the optional quantisation study) | llama.cpp `llama-server` (OpenAI-compatible, `json_schema` grammar, `-np 4` parallel slots) | the small comparison point (RQ: can ~0.8B do it?); ≈1 GB VRAM |
+| **Builder / lead / subagents (medium, primary)** | Qwen3.5 4B, GGUF **Q3_K_M** | llama.cpp, `-np 4` parallel slots (profile `medium`) | **the default model** for development, the demo and the main full-system runs (§18.4c); one model serves the lead and all subagents |
 | Builder (large) | same family at 7–9B, GGUF Q4_K_M | llama.cpp on the laptop GPU (profile below) | needed for the RQ2 grid |
-| Decision controller | Llama 3.2 1B Instruct, GGUF Q8_0 (alt: Llama 3.2 3B Instruct) | llama.cpp, its own `llm-decider` container | on the GPU with the 0.8B builder, on the CPU with the 7–9B builder |
+| Decision controller | Llama 3.2 1B Instruct, GGUF Q8_0 (alt: Llama 3.2 3B Instruct) | llama.cpp, its own `llm-decider` container | on the GPU with the 0.8B and 4B builders, on the CPU with the 7–9B builder |
 | Decision model (extension, §11.4) | Laya (~421M ModernBERT-large + decision head), fine-tuned on our decision points | onnxruntime on CPU, in-process | CPU, any profile; training on the RTX 5060 |
 
 **Local-only policy.** AgentOS uses **no paid or frontier LLM APIs**. There is no API spend and no API keys. Every model is an open-weight checkpoint served by llama.cpp on the laptop. Cost is controlled with compute budgets instead:
@@ -688,14 +701,16 @@ Intel Core Ultra 7 255HX (20 cores), 32 GB RAM, **NVIDIA RTX 5060 Laptop GPU, 8 
 | Profile | `llm-builder` (GPU) | `llm-decider` | GPU memory, measured | Builder speed, measured |
 |---|---|---|---|---|
 | small | Qwen3.5-0.8B Q8_0, 8k ctx per slot, `-np 4` | Llama 3.2 1B Q8_0, GPU | 3.1 GB of 8 GB (both models) | 263 tok/s generation, 547 tok/s prompt; decider 210 tok/s |
+| **medium** (primary, TEAM I18) | Qwen3.5-4B Q3_K_M, 8k ctx per slot, `-np 4` | Llama 3.2 1B Q8_0, GPU | 2.8 GB builder alone at `-np 2` (prompt eval); `-np 4` + decider ≈4.5 GB, **to measure** | to measure |
 | large | Qwen3.5-9B Q4_K_M, 8k ctx per slot, `-np 2`, KV cache `q8_0` | Llama 3.2 1B Q8_0, **CPU** | 6.0 GB of 8 GB | 56 tok/s generation, 151 tok/s prompt; decider 47 tok/s (CPU) |
 
 - **Fixed (2026-12-05): the large profile crashed the WSL VM.** With the default memory-mapped loading, 3 of 3 recording sessions crashed the Docker WSL VM with a *virtual* machine check (`mce: Bank 0 b200000080060001, Processor context corrupt`, random CPU) when ShopSim reset while the 9B model was loaded. The 5.7 GB GGUF was memory-mapped from the Windows `D:` bind mount. **Fix:** both GPU servers start with `--load-mode none` (this llama.cpp's spelling of no-mmap), so the weights are read once into memory and uploaded to the GPU. After the fix: 2 of 2 full 9B sessions ran clean, with bit-identical replies between them, and speed was unchanged (9B 58 tok/s, 0.8B 257 tok/s).
 
-- llama.cpp comes from the official `server-cuda` image **pinned by digest**, built with **CUDA 12.8.1**, which Blackwell (sm_120) needs; no own Dockerfile. Containers get the GPU through `gpus: all`. GPU serving lives in `docker-compose.gpu.yml`, an overlay on the CPU-only `docker-compose.yml` (which stays usable on the Mac), with one env file per profile: `config/gpu-small.env`, `config/gpu-large.env`. Both profiles serve the builder on `:8080`; the agent picks `--model builder-small` or `builder-large` (`config/models.yaml`). The large builder is **Qwen3.5-9B Q4_K_M** (unsloth GGUF, same family as the 0.8B, so size is the only change), sha256-pinned.
+- llama.cpp comes from the official `server-cuda` image **pinned by digest**, built with **CUDA 12.8.1**, which Blackwell (sm_120) needs; no own Dockerfile. Containers get the GPU through `gpus: all`. GPU serving lives in `docker-compose.gpu.yml`, an overlay on the CPU-only `docker-compose.yml` (which stays usable on the Mac), with one env file per profile: `config/gpu-small.env`, `config/gpu-medium.env` (I18), `config/gpu-large.env`. Every profile serves the builder on `:8080`; the agent picks `--model builder-small`, `builder-medium` or `builder-large` (`config/models.yaml`). The large builder is **Qwen3.5-9B Q4_K_M** (unsloth GGUF, same family as the 0.8B, so size is the only change), sha256-pinned.
 - **Measured** (`experiments/bench_serving.py`, 256-token completions, temp 0): see the table below. Re-run after any image or driver change.
 - **Development machines (TEAM.md, Machines):** only Ishan's laptop has a GPU, so all GPU serving, 7–9B runs, recordings, the grid and the demo happen there. Soham's Intel MacBook has no NVIDIA GPU; it develops against fakes and recorded replies, and can run the 0.8B / 1B models on CPU for smoke tests.
-- Only one profile is loaded at a time. 0.8B trials can run 2–3 in parallel; 7–9B trials run one at a time.
+- Only one profile is loaded at a time. 0.8B trials can run 2–3 in parallel; 7–9B trials run one at a time; 4B trials: decide after measuring (I18).
+- **Subagents share the run's one model** through llama.cpp parallel slots: the lead plus up to 3 subagents need `-np 4`. With fewer slots the extra requests queue (slower, not broken). If the 9B can't hold `-np 4` in 8 GB, it keeps `-np 2`.
 - `-np` differs between the profiles, so the subagent-speedup measurement uses the small profile only.
 - **One-time setup:** move the Docker Desktop disk image to `D:` (C: has ~10 GB free); set `UV_CACHE_DIR`, `HF_HOME` and the GGUF directory on `D:`; `.wslconfig` with `memory=20GB`, `processors=16`; run the grid plugged in, in the high-performance power mode.
 
@@ -938,8 +953,10 @@ The harness ↔ Control API link runs on `agent_<sid>`: the harness receives the
 | **FS-L** | 7–9B | full | on | rules |
 | **FSD-S** | ~0.8B | full | on | Decision LLM (Llama 1B) |
 | **FSD-L** | 7–9B | full | on | Decision LLM (Llama 1B) |
+| **N-M** | 4B (primary) | naive | — | — |
+| **FSD-M** | 4B (primary) | full | on | Decision LLM (Llama 1B) |
 
-Every config runs only on local models. There is no frontier upper bound; the 7–9B model is the "strong" reference.
+Every config runs only on local models. There is no frontier upper bound; the 7–9B model is the "strong" reference. The medium (4B) configs are the primary model's headline pair (with and without the harness); the 0.8B and 9B configs bracket it.
 
 **Harness ablations** (on FSD-S, then FSD-L if compute allows): no constrained decoding · no phases (all actions always allowed) · docs dumped instead of retrieved · no corrections memory · no observation normalisation · no repair loop (one shot) · verifier feedback `binary` instead of `none`.
 **Controller ablation (on FSD-S):** rules vs Llama 3.2 1B vs Llama 3.2 3B vs Qwen ~0.8B as the decision LLM, to see whether controller size or family matters; plus the decision model **Laya, zero-shot and fine-tuned on our runs** (§11.4), to see whether a purpose-built decision model beats a general small LLM. Optional runner-up: Strands Decider 2B.
@@ -1003,6 +1020,43 @@ Every config runs only on local models. There is no frontier upper bound; the 7�
 - **Status:**
   - The CLI harness wires only `model` for now; `harness`, `subagents` and `controller` take effect when the full harness lands (S3–S9).
   - Verified so far: a dry run of the full headline grid with `FakeExecutor`, and one real N-S trial (PASS).
+
+### 18.4c Prompt eval, as built (TEAM I10)
+`experiments/prompt_eval.py` evaluates the three Tool Factory prompts in isolation, on hidden ground truth (`hidden/shopsim/prompt_eval.py`: notes, reference tools, 6 seeded debugger cases), with the sandbox on staging:
+- **builder:** writes each tool slot by slot from the reference spec and notes, then runs the reference tests with up to `--repairs` debugger-guided repair rounds. Metrics: slot parse, slot check-ok, first-build and after-repair pass.
+- **test_writer:** writes cases for the reference spec. Soundness = cases that pass on the reference tool; sharpness = cases that fail on seeded broken variants.
+- **debugger:** diagnoses a seeded failure. Metrics: right slot, right cause, and whether it suggests changing tests or spec (it must not).
+
+Output goes to `data/prompt_eval/<model>/<run>/`. `experiments/prompt_eval_table.py` merges chunked runs into one comparison row per model.
+
+Results, 2026-12-05/06: one run per model at temperature 0, 3 tools / 25 tests, current prompts. Coder 30B ran through native Ollama, the rest through llama.cpp. Read small differences as noise.
+
+| model | quant | slots clean | tests passed (best round) | test writer valid / sound | debugger slot / cause |
+|---|---|---|---|---|---|
+| Qwen3.5 0.8B (`builder-small`) | Q8_0 | 53% | 8/25 | 67% / 50% | 83% / 67% |
+| Qwen3.5 0.8B | Q4_K_M | 73% | 6/25 | 67% / 22% | 33% / 33% |
+| Qwen3.5 2B | Q4_K_M | 73% | 6/25 | 67% / 83% | 100% / 50% |
+| Qwen3.5 2B | Q3_K_M | 60% | 1/25 | 100% / 72% | 83% / 33% |
+| Qwen3.5 2B | Q2_K | 47% | 0/25 | 67% / 82% | 67% / 33% |
+| Qwen3.5 4B | Q3_K_M | 93% | 8/25 | 67% / 82% | 100% / 100% |
+| Qwen3.5 4B | Q2_K | 87% | 6/25 | 100% / 64% | 83% / 67% |
+| Qwen3.5 9B (`builder-large`) | Q4_K_M | 93% | **14/25** | 67% / 81% | 100% / 100% |
+| Qwen3-Coder 30B-A3B | IQ1_S | 47% | 4/25 | 67% / 39% | 83% / 33% |
+| Qwen3-Coder 30B-A3B | Q4_K_M | 93% | 11/25 | 33% / 85% | 83% / 83% |
+
+**Findings:**
+- No model yet builds a tool that passes all of its tests, so the next lever is the build/repair loop, not the model. Repairs rarely raise the pass count.
+- Quantization hurts code first: on the 2B, Q4→Q3→Q2 gives 6→1→0 tests passed. The structured roles (test writer, debugger) degrade more slowly.
+- The 4B at Q3_K_M (2.8 GB VRAM) matches the 9B on clean slots and diagnosis. It is a candidate middle tier.
+- Qwen3-Coder 30B at Q4_K_M is no better than the 9B, and it needs ~19 GB of RAM split between CPU and GPU.
+
+**Decision (2026-12-06): Qwen3.5 4B Q3_K_M is the primary model.**
+- Why: it matches the 9B on clean slots (93%) and diagnosis (100% / 100%), with 82% sound tests, in 2.8 GB of VRAM. That leaves room for `-np 4` (lead plus 3 subagents) and the decider on the GPU.
+- One model serves the lead and every subagent, so model size stays the only variable between configs.
+- 0.8B Q8 and 9B Q4_K_M stay as comparison points.
+- Dropped: 0.8B Q4_K_M (debugger falls to 33%), 2B and 4B below Q3_K_M (code quality collapses), and Qwen3-Coder 30B (mostly on the CPU at ~19 GB of RAM; too slow for parallel subagents).
+
+Serving note: `LLMClient` sends the OpenAI `response_format` shape `{"type": "json_schema", "json_schema": {...}}`. llama.cpp enforces it, and Ollama only enforces that shape.
 
 ### 18.5 Compute estimate (to refine in week 1)
 About 46 tasks × 8 configs × 3 trials ≈ 1,100 runs, plus ablations. Everything runs on the laptop (§15.1). 0.8B runs are cheap and run 2–3 in parallel. 7–9B runs are sequential: at an estimated ≈10 min each (measure in week 3), ≈550 large runs are ≈90 h of overnight batches. Run curated tasks and dev seeds first, then cut the grid if time runs short (headline configs: N-S, F-S, FSD-S, N-L, FSD-L).

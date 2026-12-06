@@ -1,0 +1,86 @@
+# Fast checks on every PR and on main: lint, security scan, unit tests, project policy (CLAUDE.md hard rules).
+# No Docker, GPU or model server needed: the docker/llm/embed tests skip themselves. See docker.yml for those.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint + security scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          python-version: "3.11"
+      - run: uv sync --locked
+      - name: ruff
+        run: uv run ruff check . --output-format=github
+      - name: bandit (medium+ severity; reviewed exceptions are marked inline as nosec with a reason)
+        run: uv run bandit -r agentos simapp experiments appforge -ll -q
+
+  test:
+    name: Tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          python-version: ${{ matrix.python }}
+      - run: uv sync --locked
+      - run: uv run pytest -p no:cacheprovider
+
+  policy:
+    name: Project policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: agentos/ never imports hidden/ (the agent must not see reference solutions or verifiers)
+        run: |
+          if grep -rnE '^\s*(from|import)\s+hidden(\.|\s|$)' agentos/; then
+            echo "::error::agentos/ imports hidden/"; exit 1
+          fi
+      - name: hidden/ never enters an image or a compose mount
+        run: |
+          grep -qxE 'hidden/?' .dockerignore || { echo "::error::.dockerignore must exclude hidden"; exit 1; }
+          if grep -rnE '^[^#]*(COPY|ADD)[^#]*hidden|^[^#]*(\./)?hidden[/:]' docker/ docker-compose*.yml; then
+            echo "::error::hidden/ is copied or mounted"; exit 1
+          fi
+      - name: local models only (no paid / frontier LLM SDKs or agent frameworks in the lock file)
+        run: |
+          banned='openai|anthropic|google-genai|google-generativeai|cohere|mistralai|litellm|groq|together|langchain[a-z_-]*|langgraph[a-z_-]*'
+          if grep -nE "^name = \"($banned)\"$" uv.lock; then
+            echo "::error::a banned LLM SDK or framework is in uv.lock (CLAUDE.md, Hard rules)"; exit 1
+          fi
+      - name: commits are authored by the team only (no AI co-author or "Generated with" lines)
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          pattern='co-authored-by:.*(claude|codex|copilot|anthropic|openai|cursor|gemini|devin)|generated with .*(claude|codex|copilot|cursor)'
+          if git log --format='%H%n%B' "$BASE..$HEAD" | grep -inE "$pattern"; then
+            echo "::error::remove AI co-author / 'Generated with' lines from the commit messages (CLAUDE.md, Conventions)"; exit 1
+          fi

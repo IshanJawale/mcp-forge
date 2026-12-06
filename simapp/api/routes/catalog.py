@@ -18,7 +18,7 @@ router = APIRouter()
 
 
 def _get(ctx: Ctx, table: str, kind: str, ident: str, col: str = "id"):
-    row = ctx.conn.execute(f"SELECT * FROM {table} WHERE {col} = ?", (ident,)).fetchone()
+    row = ctx.conn.execute(f"SELECT * FROM {table} WHERE {col} = ?", (ident,)).fetchone()  # nosec B608  # table and column are code constants; the id is bound
     if row is None:
         raise not_found(kind, ident)
     return row

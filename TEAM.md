@@ -80,7 +80,7 @@ implementation of each, then build against the fakes until we integrate.
 | I6 | Sandbox Broker (control plane: fixed profile, bundle volumes, staging reset, timeouts) + MCP client over streamable HTTP ✅ (core; HTTP API with I14) | §14.2 | 1.5 | a hand-written MCPServer tool runs against staging through the broker; the harness has no Docker access |
 | I7 | Tests-as-data runner + built-in harness tests (schema, fuzz, idempotency) + failure normalisation ✅ | §13.4 | 1.25 | the hidden reference tools must pass, and broken variants must fail |
 | I9 | Repair mechanics: frozen tests/spec, slot patching, version bumps, attempt history ✅ (+ the real `SandboxWorkbench`) | §13.6 | 0.5 | scripted repair sequences |
-| I10 | Prompts for the `builder`, `test_writer` and `debugger` archetypes (tuned with live runs on the laptop) | AGENT.md §4 | 0.5 | recorded 0.8B and 7–9B outputs |
+| I10 | ✅ Prompts for the `builder`, `test_writer` and `debugger` archetypes (tuned with live runs on the laptop) | AGENT.md §4 | 0.5 | recorded 0.8B and 7–9B outputs |
 | I11 | ✅ Reference tool set for "tool validity" (hidden) | §18.3 | 0.5 | they pass the verifier |
 | I12 | AppForge: name/convention/trap sampling, data gen, docs render, objectives, solvability check, dev/test seeds | §8 | 3.0 | solvability check on 30+ seeds |
 | I13 | ✅ Experiment runner: grid configs, budgets, laptop scheduling (0.8B in parallel, 7–9B sequential), resumable overnight batches, aggregation. Reuses the Env Manager headless | §18 | 1.0 | dry run with `FakeLLM` |
@@ -88,7 +88,8 @@ implementation of each, then build against the fakes until we integrate.
 | I15 | **GPU model serving on the laptop** (moved from S2). *Status: ✅ both profiles (9B VM crash fixed with `--load-mode none`, PLAN §15.1)*: llama.cpp image with CUDA ≥ 12.8 for the RTX 5060 (sm_120), `small` / `large` VRAM profiles in compose, choose and checksum the 7–9B checkpoint in `config/models.yaml`, measure tokens/s and VRAM (week 3) | §15, §15.1 | 0.75 | both profiles healthy on the GPU; `-m llm` passes on each |
 | I16 | **Live runs and recordings** for both tracks. *Status: tooling + 0.8B and 9B recordings ✅ (`experiments/record.py`, `agentos/llm/recorded.py`); milestone live checks ongoing*: recording sessions (0.8B and 7–9B replies for Soham's prompts, controller and harness tests, committed under `tests/fixtures/llm/`), and the live milestone checks M1–M3 | §14.3, §16 | 0.5 | recordings replay through Soham's tests without a model |
 | I17 | **Laya decision model (extension)**: export Laya to ONNX for the `Decider` interface, build the decision-point dataset from grid logs (outcome + branching labels, dev seeds only), fine-tune on the RTX 5060 (`train` dependency group), evaluate accuracy + calibration, then the controller ablation runs. Weeks 7–9 | §11.4 | 1.25 | held-out decision points; FSD-S with fine-tuned Laya |
-| | **Total** (I5 and I8 moved to Soham as S13 and S14; I17 is an extension) | | **≈ 14.5** | |
+| I18 | **Primary model: medium profile (4B Q3_K_M) for the lead + subagents.** Measure `-np 4` serving for 0.8B / 4B / 9B (VRAM, aggregate tok/s with 4 concurrent requests, out-of-memory); `config/gpu-medium.env` + `builder-medium` in `config/models.yaml` (replace the temporary `quant-*` / `ollama-coder30b-*` entries); `-np 4` for large if it fits; prompt eval under 4 concurrent slots; N-M / FSD-M in `config/experiments/`; 4B recordings for Soham | §15.1, §18.1, §18.4c | 0.5 | `bench_serving` with concurrency; prompt eval; `-m llm` on the medium profile |
+| | **Total** (I5 and I8 moved to Soham as S13 and S14; I17 is an extension) | | **≈ 15** | |
 
 Stretch (whoever is ahead): ClinicSim via AppForge, the self-healing and reuse task sets.
 
