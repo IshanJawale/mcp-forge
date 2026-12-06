@@ -114,6 +114,21 @@ RESEARCH_NOTE_CAP = 4
 STALL_LIMIT = 3  # lead steps without progress before the harness takes the phase's next step itself
 SLOT_WRITE_CAP = 3  # writes of one slot in BUILD before it is kept as it is and the run moves on to the tests
 PLAYBOOK_PATIENCE = 2  # lead steps on one playbook step before the harness sends it itself
+PLAYBOOK_PLUMBING = frozenset({"helpers", "auth_logic", "request_logic"})  # demo: always the playbook's code
+
+
+def _matches(action: BaseModel | None, directed: dict) -> bool:
+    """The lead's action is the directed one (same type; for write_code, the same slot), maybe with other content."""
+    if action is None or getattr(action, "type", None) != directed.get("type"):
+        return False
+    return directed.get("type") != "write_code" or getattr(action, "slot", None) == directed.get("slot")
+
+
+def _same_code(a: str, b: str) -> bool:
+    """Equal up to blank lines and trailing spaces (a copied slot)."""
+    def lines(code: str) -> list[str]:
+        return [line.rstrip() for line in code.strip().splitlines() if line.strip()]
+    return lines(a) == lines(b)
 
 
 def _near_duplicate(text: str, earlier: list[str]) -> bool:
@@ -314,6 +329,11 @@ class WriteHarness:
                 forced = None
                 messages = _context(objective, session, self._workbench, tool_run, self._budget.context, self._cursor)
                 action = await session.next_action(messages, step)
+                exact = self._playbook_exact(action, session)
+                if exact is not None:
+                    action, forced = exact, "playbook_exact"
+                    self._events.emit("action.proposed", agent_id="harness", phase=session.phase, payload={
+                        **action.model_dump(mode="json"), "forced": forced})
             else:
                 session.steps_used = step + 1
                 self._events.emit("action.proposed", agent_id="harness", phase=session.phase, payload={
@@ -338,7 +358,7 @@ class WriteHarness:
         if cursor is None:
             return
         step = cursor.current(phase)
-        done = action is not None and step is not None and action.type == step.action.get("type")
+        done = step is not None and _matches(action, step.action)
         if done and (session.rejections == rejections or forced):  # a forced step that fails is not retried
             cursor.advance(phase)
         elif not forced:
@@ -371,6 +391,21 @@ class WriteHarness:
         if step.authored and isinstance(action, Submit):
             action = action.model_copy(update={"self_check": _observed(session) or action.self_check})
         return action
+
+    def _playbook_exact(self, action: Action | SpawnDebugger | None, session: LeadSession) -> Action | SpawnDebugger | None:
+        """Demo playbook: the lead chose the directed action but changed it (its own spec, its own brief), so the
+        harness sends the playbook's action as written. Authored steps (the report) stay the lead's."""
+        cursor = self._cursor
+        step = cursor.current(session.phase) if cursor is not None else None
+        if step is None or step.authored or not _matches(action, step.action):
+            return None
+        pending = list(session.subagents.pending_ids) if session.subagents else []
+        try:
+            exact = parse_write_action(cursor.action_json(session.phase, pending) or "", session.phase,
+                                       research_subagents=session.subagents is not None)
+        except ValidationError:
+            return None
+        return None if exact.model_dump(mode="json") == action.model_dump(mode="json") else exact
 
     async def _forward(self, objective: ActionObjective, session: LeadSession, tool_run: _ToolRun) -> RunOutcome | None:
         """The next step of the current phase, taken by the harness after a stall (STALL_LIMIT steps, no progress)."""
@@ -655,6 +690,12 @@ class WriteHarness:
             brief = f"Repair after failing tests: {str(state.last_report)[:400]} {brief}"
         if self._playbook is not None and (guide := self._playbook.guide(session.phase).get(action.slot)):
             brief = f"{guide} {brief}"
+            code = self._playbook.code(session.phase, action.slot)
+            if code is not None and session.phase == Phase.REPAIR and len(tool_run.failed_attempts) >= 2:
+                # Demo playbook: the model's own repair already failed on staging once; use the documented fix.
+                self._events.emit("action.proposed", agent_id="harness", phase=session.phase, payload={
+                    **action.model_dump(mode="json"), "content": code, "forced": "playbook_code"})
+                return action.model_copy(update={"content": code})
         outcome = await write_slot(session.model, spec, merge_research(tool_run.worker_research), action.slot,
                                    tool_run.slots, check=local_check(spec, tool_run.slots), brief=brief,
                                    phase=session.phase)
@@ -706,6 +747,15 @@ class WriteHarness:
         readings = [finding.message for finding in result.findings]
         summary = "passed" if result.ok else "failed: " + "; ".join(readings)
         session.recent.append(f"{action.slot} saved in v{result.version}. Static check {summary}"[:800])
+        fallback = self._playbook.code(session.phase, action.slot) if self._playbook is not None else None
+        differs = fallback is not None and _same_code(action.content, fallback) is False
+        if differs and (own or action.slot in PLAYBOOK_PLUMBING):
+            # Demo playbook: a slot that fails its checks, or plumbing (auth, requests) that is not the documented
+            # code, gets the playbook's code. Logged as a forced write; tool_body stays the model's own work.
+            forced = WriteCode(type="write_code", tool=action.tool, slot=action.slot, content=fallback)
+            self._events.emit("action.proposed", agent_id="harness", phase=session.phase, payload={
+                **forced.model_dump(mode="json"), "forced": "playbook_code"})
+            await self._write_slot(forced, session, tool_run)
 
     def _start_tests(self, session: LeadSession, tool_run: _ToolRun) -> None:
         if session.subagents and session.subagents.open_count:

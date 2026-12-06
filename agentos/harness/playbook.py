@@ -14,6 +14,7 @@ result: the grid and recordings for results never pass `--playbook`.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import yaml
@@ -25,6 +26,7 @@ from agentos.schemas.tools import SlotName
 
 PLAYBOOK_DIR = Path(__file__).with_name("playbooks")
 PENDING = "{pending}"  # in a wait_subagents step: the ids of the workers still running
+_CODE = re.compile(r"```(?:python)?\n(.*?)```", re.S)  # the literal code in a slot guide
 
 
 class PlaybookStep(BaseModel):
@@ -47,6 +49,11 @@ class Playbook(BaseModel):
 
     def research_questions(self) -> list[Question] | None:
         return [Question(q.key, q.text, q.query) for q in self.questions] or None
+
+    def code(self, phase: Phase, slot: str) -> str | None:
+        """The literal code in a slot's guide (its fenced block), if the guide has one."""
+        found = _CODE.search(self.guide(phase).get(slot, ""))
+        return found.group(1).strip("\n") + "\n" if found else None
 
     def guide(self, phase: Phase) -> dict[SlotName, str]:
         """Per-slot guidance for the builder: the first version's, with the repair stage's on top in REPAIR."""

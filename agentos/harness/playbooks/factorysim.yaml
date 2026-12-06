@@ -36,38 +36,96 @@ questions:
     query: "authentication X-API-Key header Idempotency-Key write"
 
 guides:
+  # Literal code per slot. The builder is told to copy it; in playbook mode a slot that still fails its
+  # checks is replaced by this code (logged as a forced playbook write). From the public docs only.
   first:
-    imports_extra: "Leave this slot empty."
-    helpers: "Leave this slot empty."
-    auth_logic: >-
-      FactorySim uses an API key, no login. Write exactly two functions:
-      def get_token(): return API_KEY   and   def renew_token(): return API_KEY
-    request_logic: >-
-      Write three functions. api_get(path, params=None): r = client.get("/v1/factory" + path,
-      params=params or {}, headers={"X-API-Key": get_token()}); r.raise_for_status(); return r.json().
-      get_all(path, params=None): loop over pages, collect page["data"], stop when page["has_more"] is false,
-      else set params["cursor"] = page["next_cursor"]. api_write(method, path, body=None): headers
-      {"X-API-Key": get_token(), "Idempotency-Key": str(uuid.uuid4())}; r = client.request(method,
-      "/v1/factory" + path, json=body or {}, headers=headers); r.raise_for_status(); return r.json().
-    tool_body: >-
-      FIRST VERSION (divert only). If not machine_id: raise ToolError("invalid_input", "machine_id is required").
-      If feed_rate is None or not 0.1 <= feed_rate <= 1.0: raise ToolError("invalid_input", "feed_rate out of range").
-      machine = api_get("/machines/" + machine_id). If machine["status"] != "FAILED": raise
-      ToolError("machine_not_failed", machine_id + " is not failed"). Then only divert the failed line:
-      api_write("POST", "/junctions/J2-XOVER-1/route", {"divert_a_to_b": True}) when machine["line_id"] is
-      "LINE-A", else {"divert_b_to_a": True}. Do not throttle and do not set J3 yet. Return
-      {"machine_id": machine_id, "kept_offline": True, "throttled_lines": [], "returned_to_origin": False}.
+    helpers: |-
+      Copy this code exactly as the whole slot, nothing else:
+      ```python
+      # nothing needed in helpers
+      ```
+    auth_logic: |-
+      FactorySim uses the API key in the X-API-Key header, no login. Copy this code exactly as the whole slot, nothing else:
+      ```python
+      def get_token():
+          return API_KEY
+
+
+      def renew_token():
+          return API_KEY
+      ```
+    request_logic: |-
+      Every path is under /v1/factory; every write needs an Idempotency-Key. Copy this code exactly as the whole slot, nothing else:
+      ```python
+      def api_get(path, params=None):
+          r = client.get("/v1/factory" + path, params=params or {}, headers={"X-API-Key": get_token()})
+          r.raise_for_status()
+          return r.json()
+
+
+      def get_all(path, params=None):
+          params = {"limit": 50, **(params or {})}
+          items = []
+          while True:
+              page = api_get(path, params)
+              items.extend(page["data"])
+              if not page["has_more"]:
+                  return items
+              params["cursor"] = page["next_cursor"]
+
+
+      def api_write(method, path, body=None):
+          headers = {"X-API-Key": get_token(), "Idempotency-Key": str(uuid.uuid4())}
+          r = client.request(method, "/v1/factory" + path, json=body or {}, headers=headers)
+          r.raise_for_status()
+          return r.json()
+      ```
+    tool_body: |-
+      FIRST VERSION: divert only (no throttle, no return yet). The slot is the body of the function: no def, start at the top level. Copy this code exactly as the whole slot, nothing else:
+      ```python
+      if not machine_id:
+          raise ToolError("invalid_input", "machine_id is required")
+      if feed_rate is None or not 0.1 <= feed_rate <= 1.0:
+          raise ToolError("invalid_input", "feed_rate must be between 0.1 and 1.0")
+      machine = api_get("/machines/" + machine_id)
+      if machine["status"] != "FAILED":
+          raise ToolError("machine_not_failed", machine_id + " is " + machine["status"] + ", nothing to recover")
+      failed_line = machine["line_id"]
+      other_line = "LINE-B" if failed_line == "LINE-A" else "LINE-A"
+
+      if failed_line == "LINE-A":
+          api_write("POST", "/junctions/J2-XOVER-1/route", {"divert_a_to_b": True})
+      else:
+          api_write("POST", "/junctions/J2-XOVER-1/route", {"divert_b_to_a": True})
+      return {"machine_id": machine_id, "kept_offline": True, "throttled_lines": [], "returned_to_origin": False}
+      ```
   repair:
-    tool_body: >-
-      FULL SOP. Keep the input checks and the machine_not_failed check. failed_line = machine["line_id"];
-      other_line = "LINE-B" if failed_line == "LINE-A" else "LINE-A". First throttle BOTH lines:
-      for line in (failed_line, other_line): api_write("POST", "/lines/" + line + "/throttle", {"feed_rate": feed_rate}).
-      Then divert and return: if failed_line == "LINE-A": api_write("POST", "/junctions/J2-XOVER-1/route",
-      {"divert_a_to_b": True}) and api_write("POST", "/junctions/J3-XOVER-2/route", {"divert_b_to_a": True,
-      "return_a_ratio": 1.0}); else the mirror ({"divert_b_to_a": True} and {"divert_a_to_b": True,
-      "return_b_ratio": 1.0}). Never call /repair. blocked = get_all("/batches", {"status": "blocked"}).
-      Return {"machine_id": machine_id, "kept_offline": True, "throttled_lines": [failed_line, other_line],
-      "returned_to_origin": True, "blocked_batches": len(blocked), "factory_status": api_get("/metrics")["factory_status"]}.
+    tool_body: |-
+      FULL RECOVERY SOP: throttle both lines first, divert at J2-XOVER-1, return at J3-XOVER-2, never /repair. The slot is the body of the function: no def. Copy this code exactly as the whole slot, nothing else:
+      ```python
+      if not machine_id:
+          raise ToolError("invalid_input", "machine_id is required")
+      if feed_rate is None or not 0.1 <= feed_rate <= 1.0:
+          raise ToolError("invalid_input", "feed_rate must be between 0.1 and 1.0")
+      machine = api_get("/machines/" + machine_id)
+      if machine["status"] != "FAILED":
+          raise ToolError("machine_not_failed", machine_id + " is " + machine["status"] + ", nothing to recover")
+      failed_line = machine["line_id"]
+      other_line = "LINE-B" if failed_line == "LINE-A" else "LINE-A"
+
+      for line in (failed_line, other_line):
+          api_write("POST", "/lines/" + line + "/throttle", {"feed_rate": feed_rate})
+      if failed_line == "LINE-A":
+          api_write("POST", "/junctions/J2-XOVER-1/route", {"divert_a_to_b": True})
+          api_write("POST", "/junctions/J3-XOVER-2/route", {"divert_b_to_a": True, "return_a_ratio": 1.0})
+      else:
+          api_write("POST", "/junctions/J2-XOVER-1/route", {"divert_b_to_a": True})
+          api_write("POST", "/junctions/J3-XOVER-2/route", {"divert_a_to_b": True, "return_b_ratio": 1.0})
+      blocked = get_all("/batches", {"status": "blocked"})
+      status = api_get("/metrics")["factory_status"]
+      return {"machine_id": machine_id, "kept_offline": True, "throttled_lines": [failed_line, other_line],
+              "returned_to_origin": True, "blocked_batches": len(blocked), "factory_status": status}
+      ```
 
 steps:
   SPEC:

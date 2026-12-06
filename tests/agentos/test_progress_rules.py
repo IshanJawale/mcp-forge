@@ -16,6 +16,7 @@ from agentos.schemas.actions import Phase, parse_write_action
 from tests.agentos.test_write import OBJECTIVE, PROBE, TESTS, TOOL, PublicProbe, build_actions
 
 SPEC_ACTION = build_actions()[3]
+AUTH = "def get_token():\n    return API_KEY\n\n\ndef renew_token():\n    return API_KEY"
 NOTE = {"type": "note", "text": "Thinking about the next step.", "sources": []}
 
 
@@ -135,3 +136,35 @@ def test_every_factorysim_playbook_step_is_a_legal_action_in_its_phase():
         assert "auth_logic" in playbook.guide(Phase.REPAIR)  # the repair stage keeps the first stage's guides
     assert load_playbook("factorysim", "factorysim-throughput-gap") is None
     assert load_playbook("shopsim", "shopsim-delay-compensation") is None
+
+
+def test_a_lead_that_varies_the_directed_action_gets_the_playbook_version():
+    """The lead's own spec had an example with a machine that does not exist (TASK I19): send the playbook's."""
+    own_spec = json.loads(json.dumps(SPEC_ACTION))
+    own_spec["spec"]["description"] = "My own description"
+    script = [build_actions()[0], PROBE, {"type": "start_spec"}, own_spec]
+    outcome, events = _run(StuckLead(script), playbook=_playbook(),
+                           reports=[pass_report("eligible", "repeatable", "count_all")])
+    assert outcome.status == "submitted"
+    exact = [e for e in events if e.type == "action.proposed" and e.payload.get("forced") == "playbook_exact"]
+    assert [e.payload["type"] for e in exact] == ["write_spec"]
+    written = next(e for e in events if e.type == "tool.spec_written")
+    assert written.payload["spec"]["description"] == SPEC_ACTION["spec"]["description"]
+
+
+def test_plumbing_slots_get_the_playbook_code_and_tool_body_stays_the_models():
+    playbook = _playbook().model_copy(update={"guides": {"first": {
+        "auth_logic": "Copy:\n```python\n" + AUTH + "\n```",
+        "tool_body": "Copy:\n```python\nreturn {'refunded': 2}\n```"}}})
+    bearer = AUTH.replace("API_KEY", "'Bearer x'")  # passes its checks, but is not the documented auth
+    build = [{"type": "write_code", "tool": TOOL, "slot": "auth_logic", "content": bearer},
+             {"type": "write_code", "tool": TOOL, "slot": "tool_body", "content": "return {'refunded': 1}"},
+             {"type": "write_tests", "tool": TOOL, "cases": TESTS}, {"type": "start_tests"}]
+    script = [build_actions()[0], PROBE, {"type": "start_spec"}, SPEC_ACTION, *build]
+    _, events = _run(StuckLead(script), playbook=playbook, reports=[pass_report("eligible", "repeatable", "count_all")])
+    code = {}
+    for e in events:
+        if e.type == "tool.code_written":
+            code[e.payload["slot"]] = e.payload["content"]
+    assert code["auth_logic"].strip() == AUTH
+    assert code["tool_body"] == "return {'refunded': 1}"  # passed its checks: the model's own code stays
