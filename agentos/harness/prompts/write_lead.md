@@ -8,6 +8,7 @@ First learn the app. Search the docs: {"type": "search_docs", "query": "<what yo
 ## SPEC
 
 Use write_spec for one tool that does the whole objective in one call. Provide JSON Schemas for input and output, the documented endpoints it uses, and two examples. Keep it short: one-line descriptions, example args only, no copied doc text.
+Example: {"type": "write_spec", "spec": {"tool_name": "snake_case", "server_name": "app", "description": "Short summary", "input_schema": {"type": "object", "properties": {}, "required": []}, "output_schema": {"type": "object"}, "endpoints_used": ["GET /path"], "handles": [], "examples": [{"description": "case 1", "args": {}}, {"description": "case 2", "args": {}}]}}
 
 ## BUILD
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 from enum import StrEnum
 from functools import lru_cache, reduce
 from operator import or_
@@ -254,7 +256,27 @@ def write_action_schema(phase: Phase, *, allow_give_up: bool = False, research_s
     return _action_adapter(phase, allow_give_up, "write_research" if research_subagents else "write_lead").json_schema()
 
 
+_FENCE = re.compile(r"^\s*```[a-zA-Z0-9_+-]*\s*\n(.*?)\n\s*```\s*$", re.S)
+
+
+def normalize_raw_json(raw: str) -> str:
+    """Forgive two small-model slips: a reply wrapped in a code fence, and a write_spec whose spec fields sit
+    at the top level instead of under "spec". Anything else is returned unchanged for the validator."""
+    text = raw.strip()
+    match = _FENCE.match(text)
+    if match:
+        text = match.group(1).strip()
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return text
+    if isinstance(data, dict) and data.get("type") == "write_spec" and "spec" not in data and "tool_name" in data:
+        return json.dumps({"type": "write_spec", "spec": {k: v for k, v in data.items() if k != "type"}})
+    return text
+
+
 def parse_write_action(
     raw: str, phase: Phase, *, allow_give_up: bool = False, research_subagents: bool = False,
 ) -> Action | SpawnDebugger:
-    return _action_adapter(phase, allow_give_up, "write_research" if research_subagents else "write_lead").validate_json(raw)
+    adapter = _action_adapter(phase, allow_give_up, "write_research" if research_subagents else "write_lead")
+    return adapter.validate_json(normalize_raw_json(raw))

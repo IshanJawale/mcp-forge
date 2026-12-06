@@ -118,7 +118,11 @@ def _context(
     artifacts = []
     if tool_run.tool:
         state = workbench.state(tool_run.tool)
-        artifacts.append(f"{state.tool}@{state.version} · {state.lifecycle} · {state.test_cases} saved cases")
+        filled = ", ".join(state.slots_filled) or "none"
+        artifacts.append(f"{state.tool}@{state.version} · {state.lifecycle} · slots written: {filled} · "
+                         f"{state.test_cases} saved cases")
+        if session.phase == Phase.BUILD:
+            artifacts.append(_next_step(tool_run))
         if state.last_report:
             artifacts.append(state.last_report[:800])
         if session.phase == Phase.REPAIR:
