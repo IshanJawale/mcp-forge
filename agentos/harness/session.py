@@ -28,6 +28,7 @@ from agentos.schemas.actions import (
     write_action_schema,
 )
 from agentos.schemas.results import RunOutcome
+from agentos.subagents import SubagentManager
 
 StopStatus = Literal["gave_up", "budget_exhausted"]
 
@@ -53,6 +54,7 @@ class LeadSession:
     def __init__(
         self, model: CompletionClient, docs: DocsIndex, probe: Probe, events: EventBus, budget: RunBudget,
         *, mode: Literal["read_only", "write"], decider: Decider | None = None,
+        subagents: SubagentManager | None = None,
     ) -> None:
         self.model = model
         self.docs = docs
@@ -61,6 +63,7 @@ class LeadSession:
         self.budget = budget
         self.mode = mode
         self.controller = Controller(events, decider)
+        self.subagents = subagents
         self.phase = Phase.RESEARCH
         self.knowledge: dict[str, Chunk] = {}
         self.notes: deque[str] = deque(maxlen=12)
@@ -80,9 +83,9 @@ class LeadSession:
 
     async def next_action(self, messages: list[Message], step: int) -> Action | SpawnDebugger | None:
         self.steps_used = step + 1
-        allow_give_up = step * 2 >= self.budget.steps
+        allow_give_up = (step + self.subagent_usage.steps) * 2 >= self.budget.steps
         if self.mode == "write":
-            schema = write_action_schema(self.phase, allow_give_up=allow_give_up)
+            schema = write_action_schema(self.phase, allow_give_up=allow_give_up, research_subagents=self.subagents is not None)
         else:
             schema = action_schema(self.phase, allow_give_up=allow_give_up, read_only=True)
         try:
@@ -90,12 +93,13 @@ class LeadSession:
         except LLMError as exc:
             raise RunStopped("gave_up", str(exc)) from exc
         self.tokens += response.completion_tokens if response.completion_tokens is not None else len(response.text)
-        if self.tokens > self.budget.generated_tokens:
+        if self.tokens + self.subagent_usage.generated_tokens > self.budget.generated_tokens:
             await self.controller.choose(self.controller_state(), "D4", ("give_up",))
             raise RunStopped("budget_exhausted", "Generated token budget exhausted")
         try:
             if self.mode == "write":
-                action = parse_write_action(response.text, self.phase, allow_give_up=allow_give_up)
+                action = parse_write_action(response.text, self.phase, allow_give_up=allow_give_up,
+                                            research_subagents=self.subagents is not None)
             else:
                 action = parse_action(response.text, self.phase, allow_give_up=allow_give_up, read_only=True)
         except ValidationError as exc:
@@ -121,7 +125,7 @@ class LeadSession:
         return action
 
     async def observe_probe(self, action: ApiProbe) -> bool:
-        if self.probes >= self.budget.probes:
+        if self.budget_left().probes == 0:
             await self.controller.choose(self.controller_state(), "D4", ("give_up",))
             raise RunStopped("budget_exhausted", "Public GET budget exhausted")
         self.probes += 1
@@ -202,19 +206,28 @@ class LeadSession:
         self.repeats.clear()
         self.events.emit("phase.changed", phase=self.phase, payload=payload)
 
+    @property
+    def subagent_usage(self) -> BudgetLeft:
+        return self.subagents.committed if self.subagents is not None else BudgetLeft(steps=0, generated_tokens=0, probes=0)
+
+    def budget_left(self) -> BudgetLeft:
+        children = self.subagent_usage
+        return BudgetLeft(
+            steps=max(0, self.budget.steps - self.steps_used - children.steps),
+            generated_tokens=max(0, self.budget.generated_tokens - self.tokens - children.generated_tokens),
+            probes=max(0, self.budget.probes - self.probes - children.probes),
+        )
+
     def controller_state(self) -> ControllerState:
         return ControllerState(
             phase=self.phase,
-            steps_used=self.steps_used,
-            budget_left=BudgetLeft(
-                steps=max(0, self.budget.steps - self.steps_used),
-                generated_tokens=max(0, self.budget.generated_tokens - self.tokens),
-                probes=max(0, self.budget.probes - self.probes),
-            ),
+            steps_used=self.steps_used + self.subagent_usage.steps,
+            budget_left=self.budget_left(),
             last_observations=tuple(list(self.recent)[-3:]),
             test_pass_ratio=self.test_pass_ratio,
             error_categories=tuple(self.error_categories),
             repair_count=self.repair_count,
+            open_subagents=self.subagents.open_count if self.subagents else 0,
             objective_level_guess=self.objective_level,
         )
 

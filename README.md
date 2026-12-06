@@ -57,3 +57,6 @@ cover a staging failure, a versioned repair with the frozen suite, registration,
 live call, and a public GET self-check. For an action objective such as
 `shopsim-delay-compensation`, the isolated harness CLI uses the session's remote broker and
 writes a SQLite revision registry beside the JSONL trace in the run directory.
+
+Pass `--research-subagents` in that write session to enable scoped parallel researchers.
+The lead can collect their evidence with `wait_subagents` before specifying the tool.

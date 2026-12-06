@@ -254,3 +254,32 @@ def test_decision_model_can_stop_before_live_execution_at_a_checkpoint():
     assert outcome.summary == "No useful research remains"
     assert wb.calls == []
     assert any(e.type == "decision.made" and e.payload["choice"] == "give_up" for e in events)
+
+
+def test_write_lead_waits_for_scope_results_before_leaving_research():
+    actions = [
+        {"type": "search_docs", "query": "refunds and idempotency"},
+        PROBE,
+        {"type": "spawn_subagents", "tasks": [{
+            "archetype": "researcher", "scope": "docs:orders", "brief": "Check orders", "budget_steps": 5,
+        }]},
+        {"type": "start_spec"},
+        {"type": "wait_subagents", "ids": ["researcher-1"]},
+        {"type": "start_spec"},
+    ]
+    responses = [LLMResult(text=json.dumps(action), model="script", completion_tokens=1) for action in actions]
+    child = FakeLLM([LLMResult(text='{"type":"give_up","reason":"No further evidence"}',
+                               model="researcher", completion_tokens=1)])
+    lead = FakeLLM(responses)
+    events = []
+    harness = WriteHarness(lead, FakeDocs(), PublicProbe(), FakeWorkbench(), EventBus(uuid4(), events.append),
+                           research_model_for=lambda _: child)
+    asyncio.run(harness.run(OBJECTIVE))
+
+    decisions = [event.payload for event in events if event.type == "decision.made"]
+    assert decisions[0]["decision_id"] == "D1" and decisions[0]["choice"] == "research_k(1)"
+    assert decisions[-1]["next"] == "SPEC" and decisions[-1]["state"]["open_subagents"] == 0
+    assert decisions[-1]["state"]["steps_used"] == 7
+    assert any("outstanding researchers" in e.payload["reason"] for e in events if e.type == "action.rejected")
+    assert "Partial research from researcher-1" not in lead.calls[4][0][1]["content"]
+    assert "Partial research from researcher-1" in lead.calls[5][0][1]["content"]
