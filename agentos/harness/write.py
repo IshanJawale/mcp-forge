@@ -6,13 +6,14 @@ import ast
 import asyncio
 import difflib
 import json
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, NoReturn
 from uuid import UUID
 
-from pydantic import BaseModel, Field, JsonValue
+from pydantic import BaseModel, Field, JsonValue, ValidationError
 
 from agentos.builder.static_checks import check_slot
 from agentos.builder.workbench import REQUIRED_SLOTS, Workbench, WorkbenchError
@@ -20,11 +21,13 @@ from agentos.controller import Decider, ErrorCategory, ObjectiveLevel
 from agentos.events import EventBus
 from agentos.harness.context import ContextLimits, write_messages
 from agentos.harness.guided import guided_research, note_line
+from agentos.harness.playbook import Playbook, PlaybookCursor
 from agentos.harness.session import LeadSession, Probe, RunBudget, RunStopped
 from agentos.llm import CompletionClient, Message
 from agentos.rag.index import DocsIndex
 from agentos.registry import Registry, RegistryError, ToolRevision
 from agentos.schemas.actions import (
+    Action,
     ApiProbe,
     CallTool,
     GiveUp,
@@ -32,6 +35,7 @@ from agentos.schemas.actions import (
     Phase,
     RegisterTool,
     RunTests,
+    SearchDocs,
     SpawnDebugger,
     SpawnSubagents,
     StartSpec,
@@ -41,6 +45,7 @@ from agentos.schemas.actions import (
     WriteCode,
     WriteSpec,
     WriteTests,
+    parse_write_action,
 )
 from agentos.schemas.results import CodeDraft, Diagnosis, ResearchNotes, RunOutcome, TestSuite
 from agentos.schemas.tools import RegisteredTool, SlotName, StaticFinding, TestCase, TestReport, ToolState
@@ -78,12 +83,12 @@ class _ToolRun:
     def missing_slots(self) -> list[SlotName]:
         """Slots still to write in BUILD_ORDER. Only tool_body (the last) is required, so once it passes
         nothing is missing; imports_extra is never asked for."""
-        failing = [n for n in BUILD_ORDER if self.slot_ok.get(n) is False]  # a whole-tool check can flag any slot
+        failing = [n for n in BUILD_ORDER if self.slot_ok.get(n) is False and n not in self.accepted]  # whole-tool checks flag any slot
         if failing:
             return failing
         if self.slot_ok.get("tool_body"):
             return []
-        return [n for n in BUILD_ORDER if n != "imports_extra" and not self.slot_ok.get(n)]
+        return [n for n in BUILD_ORDER if n != "imports_extra" and not self.slot_ok.get(n) and n not in self.accepted]
     cases: list[TestCase] = field(default_factory=list)
     artifact_events: list[UUID] = field(default_factory=list)
     failed_attempts: list[str] = field(default_factory=list)
@@ -95,6 +100,9 @@ class _ToolRun:
     active_model: str | None = None
     research_steps: int = 0
     research_notes: list[str] = field(default_factory=list)
+    slot_writes: Counter[str] = field(default_factory=Counter)  # saved writes per slot
+    accepted: set[str] = field(default_factory=set)  # slots kept after SLOT_WRITE_CAP writes, despite findings
+    stalled: int = 0  # consecutive steps without progress
 
     @property
     def built(self) -> list[str]:
@@ -103,6 +111,9 @@ class _ToolRun:
 
 RESEARCH_STEP_CAP = 15  # lead steps in RESEARCH before the harness moves on (TASK I19: the 4B never chose to)
 RESEARCH_NOTE_CAP = 4
+STALL_LIMIT = 3  # lead steps without progress before the harness takes the phase's next step itself
+SLOT_WRITE_CAP = 3  # writes of one slot in BUILD before it is kept as it is and the run moves on to the tests
+PLAYBOOK_PATIENCE = 2  # lead steps on one playbook step before the harness sends it itself
 
 
 def _near_duplicate(text: str, earlier: list[str]) -> bool:
@@ -119,7 +130,7 @@ _PHASE_PROMPTS = {
 
 def _context(
     objective: ActionObjective, session: LeadSession, workbench: Workbench, tool_run: _ToolRun,
-    limits: ContextLimits,
+    limits: ContextLimits, cursor: PlaybookCursor | None = None,
 ) -> list[Message]:
     instruction = _PHASE_PROMPTS[session.phase]
     if session.phase == Phase.REPAIR and tool_run.research_before_repair:
@@ -132,6 +143,8 @@ def _context(
     elif session.subagents and session.phase == Phase.REPAIR:
         instruction += " You may spawn a debugger with a tool:<name> scope, then wait for diagnosis."
     system = f"{_LEAD_PROMPT.rstrip()}\nPhase: {session.phase.value}. {instruction}"
+    if cursor is not None:
+        system += cursor.direction(session.phase, list(session.subagents.pending_ids) if session.subagents else [])
     artifacts = []
     if tool_run.tool:
         state = workbench.state(tool_run.tool)
@@ -186,6 +199,33 @@ def _next_step(tool_run: _ToolRun) -> str:
         return "Next: write_tests with at least three cases."
     return "Next: start_tests."
 
+
+def _progress(session: LeadSession, workbench: Workbench, tool_run: _ToolRun) -> tuple:
+    """What counts as progress for the stall watchdog: the phase, the tool's version and saved work, workers."""
+    version = workbench.state(tool_run.tool).version if tool_run.tool else None
+    pending = tuple(session.subagents.pending_ids) if session.subagents else ()
+    return (session.phase, version, tuple(sorted(tool_run.slot_writes.items())), frozenset(tool_run.accepted),
+            len(tool_run.cases), len(tool_run.failed_attempts), tool_run.registered is not None, pending,
+            len(session.knowledge), tool_run.researched)
+
+
+def _tests_from_examples(state: ToolState) -> list[TestCase]:
+    """Fallback staging tests when the lead never saves any: each spec example must succeed, the first twice."""
+    examples = state.spec.examples or []
+    cases = [TestCase(name=f"example_{i}", args=ex.args, expect={"kind": "ok"}) for i, ex in enumerate(examples, 1)]
+    if examples:
+        cases.append(TestCase(name="example_1_repeatable", args=examples[0].args, expect={"kind": "idempotent"}))
+    return cases
+
+
+def _observed(session: LeadSession) -> str:
+    """The last live result or probe the lead saw, for a report the harness has to write itself."""
+    for line in reversed(session.recent):
+        if line.startswith("Live tool result") or (line.startswith("event:") and " GET " in line):
+            return line[:400]
+    return ""
+
+
 class WriteHarness:
     """Run the lead against an injected Workbench. The Workbench owns execution and isolation."""
 
@@ -196,6 +236,7 @@ class WriteHarness:
         decider: Decider | None = None, research_model_for: Callable[[str], CompletionClient] | None = None,
         research_probe_for: Callable[[], Probe] | None = None,
         escalation: tuple[str, CompletionClient] | None = None, research_probe_path: str | None = None,
+        playbook: Playbook | None = None,
     ) -> None:
         self._model = model
         self._docs = docs
@@ -211,6 +252,10 @@ class WriteHarness:
         self._research_probe_for = research_probe_for or (lambda: probe)
         self._escalation = escalation
         self._research_probe_path = research_probe_path
+        self._playbook = playbook  # demo only (agentos/harness/playbook.py); recorded in the run config
+        self._cursor: PlaybookCursor | None = None
+        if playbook is not None:
+            self._run_config["playbook"] = playbook.objective
 
     async def run(self, objective: ActionObjective) -> RunOutcome:
         subagents = None
@@ -219,6 +264,7 @@ class WriteHarness:
         session = LeadSession(self._model, self._docs, self._probe, self._events, self._budget, mode="write",
                               decider=self._decider, subagents=subagents)
         tool_run = _ToolRun()
+        self._cursor = PlaybookCursor(self._playbook) if self._playbook is not None else None
         session.start(objective.id, objective.level)
         try:
             async with asyncio.timeout(self._budget.time_s):
@@ -250,121 +296,258 @@ class WriteHarness:
                 decision = await session.controller.choose(session.controller_state(), "D4", options)
                 if decision.decision == "give_up":
                     return session.finish("gave_up", decision.reason, tools_built=tool_run.built)
-            messages = _context(objective, session, self._workbench, tool_run, self._budget.context)
-            action = await session.next_action(messages, step)
-            if action is None:
+            phase, rejections, signature = session.phase, session.rejections, _progress(session, self._workbench, tool_run)
+            if self._cursor is not None:
+                self._cursor.sync(session.phase)
+            action, forced = await self._playbook_action(session, tool_run), "playbook"
+            if action is None and tool_run.stalled >= STALL_LIMIT:
+                # Hard progress rule: the lead made no progress for STALL_LIMIT steps, so the harness takes the
+                # next step of the phase itself (a draft, tests from the spec, the test run, the next phase).
+                session.steps_used = step + 1
+                tool_run.stalled = 0
+                outcome = await self._forward(objective, session, tool_run)
+                if outcome is not None:
+                    return outcome
+                self._after_step(None, session, tool_run, phase, rejections, signature)
                 continue
-            if tool_run.tool and isinstance(getattr(action, "tool", None), str) and action.tool != tool_run.tool:
-                # One tool per run: a small model often renames it (even to an action name); act on the current one.
-                action = action.model_copy(update={"tool": tool_run.tool})
-            try:
-                match action:
-                    case GiveUp():
-                        return session.finish("gave_up", action.reason, tools_built=tool_run.built)
-                    case ApiProbe():
-                        success = await session.observe_probe(action)
-                        if success and session.phase == Phase.SELF_CHECK:
-                            session.transition(Phase.SUBMIT, "Completed a successful live self-check GET")
-                        elif session.phase == Phase.RESEARCH:
-                            tool_run.researched |= success
-                    case StartSpec():
-                        if session.subagents and session.subagents.open_count:
-                            session.reject("Wait for the outstanding researchers before specifying the tool.")
-                        elif tool_run.researched and session.knowledge:
-                            session.transition(Phase.SPEC, "Retrieved docs and confirmed a public GET")
-                        else:
-                            session.reject("Retrieve relevant docs and complete a public GET before specifying the tool: "
-                                           'use {"type": "search_docs", "query": "...", "k": 3} and '
-                                           '{"type": "api_probe", "path": "/<resource>", "params": {}} first.')
-                    case SpawnSubagents() | SpawnDebugger():
-                        await self._spawn_workers(action, session, tool_run)
-                    case WaitSubagents():
-                        await self._collect_workers(action, session, tool_run)
-                    case Note() if session.phase == Phase.RESEARCH:
-                        if _near_duplicate(action.text, tool_run.research_notes):
-                            session.reject("You already noted this. Search for something new, or use start_spec.")
-                            continue
-                        tool_run.research_notes.append(action.text)
-                        session.observe_research(action)
-                    case WriteSpec():
-                        spec = action.spec.model_copy(update={"version": "0.1.0"})
-                        state = await self._workbench.write_spec(spec)
-                        tool_run.tool = state.tool
-                        event = self._events.emit("tool.spec_written", phase=session.phase,
-                                                  payload=state.model_dump(mode="json"))
-                        tool_run.artifact_events.append(event.event_id)
-                        session.transition(Phase.BUILD, "Stored the tool specification")
-                    case WriteCode():
-                        self._check_tool(action.tool, tool_run)
-                        if session.subagents and (session.subagents.has_role("builder") or session.subagents.has_role("debugger")):
-                            session.reject("Collect the pending code or diagnosis before editing the tool.")
-                            continue
-                        if tool_run.research_before_repair:
-                            session.reject("Retrieve documentation about the staging failure before patching.")
-                            continue
-                        if session.phase == Phase.BUILD and tool_run.slot_ok.get(action.slot):
-                            session.reject(f"Slot {action.slot} already passed its checks. {_next_step(tool_run)}")
-                            continue
-                        resent_failing = (tool_run.slot_ok.get(action.slot) is False
-                                          and action.content == tool_run.slots.get(action.slot))
-                        if not action.content.strip() or resent_failing or self._lead_code_findings(action, tool_run):
-                            # Plain code per slot beats code inside JSON (PLAN §18.4c): redraft a failing lead draft.
-                            drafted = await self._draft_slot(action, session, tool_run)
-                            if drafted is None:
-                                continue
-                            action = drafted
-                        await self._write_slot(action, session, tool_run)
-                    case WriteTests():
-                        self._check_tool(action.tool, tool_run)
-                        if session.subagents and session.subagents.has_role("test_writer"):
-                            session.reject("Collect the pending tests before editing them.")
-                            continue
-                        if session.phase == Phase.BUILD and len(tool_run.cases) >= 3 and not tool_run.missing_slots():
-                            session.reject(f"{len(tool_run.cases)} tests are already saved. {_next_step(tool_run)}")
-                            continue
-                        await self._write_tests(action, session, tool_run)
-                    case StartTests():
-                        self._start_tests(session, tool_run)
-                    case RunTests():
-                        self._check_tool(action.tool, tool_run)
-                        await self._run_tests(action.tool, session, tool_run)
-                    case RegisterTool():
-                        self._check_tool(action.tool, tool_run)
-                        await self._register(action.tool, session, tool_run)
-                    case CallTool():
-                        self._check_tool(action.tool, tool_run)
-                        await self._execute(action, session, tool_run)
-                    case Submit():
-                        if not action.self_check.strip():
-                            session.reject("Describe the observed self-check.")
-                            continue
-                        self._events.emit("run.submitted", phase=session.phase, payload={
-                            "summary": action.summary, "self_check": action.self_check, "tools": tool_run.built,
-                        })
-                        return RunOutcome(
-                            status="submitted", tools_built=tool_run.built, summary=action.summary,
-                            self_check=action.self_check,
-                        )
-                    case _:
-                        if session.observe_research(action):
-                            tool_run.research_before_repair = False
-            except WorkbenchError as exc:
-                if exc.code == "repair_limit":
-                    raise RunStopped("budget_exhausted", exc.message) from exc
-                session.reject(f"{exc.code}: {exc.message}")
-            except RegistryError as exc:
-                raise RunStopped("gave_up", str(exc)) from exc
-            except ResearchError as exc:
-                session.reject(str(exc))
-
+            if action is None:
+                forced = None
+                messages = _context(objective, session, self._workbench, tool_run, self._budget.context, self._cursor)
+                action = await session.next_action(messages, step)
+            else:
+                session.steps_used = step + 1
+                self._events.emit("action.proposed", agent_id="harness", phase=session.phase, payload={
+                    **action.model_dump(mode="json"), "forced": forced})
+            if action is None:
+                self._after_step(None, session, tool_run, phase, rejections, signature)
+                continue
+            outcome = await self._apply(action, session, tool_run)
+            if outcome is not None:
+                return outcome
+            self._after_step(action, session, tool_run, phase, rejections, signature, forced=forced is not None)
         return session.finish("budget_exhausted", "Step budget exhausted", tools_built=tool_run.built)
+
+    def _after_step(
+        self, action: Action | SpawnDebugger | None, session: LeadSession, tool_run: _ToolRun, phase: Phase,
+        rejections: int, signature: tuple, *, forced: bool = False,
+    ) -> None:
+        """Count steps without progress (the stall watchdog) and move the playbook on when its step was done."""
+        progressed = _progress(session, self._workbench, tool_run) != signature
+        tool_run.stalled = 0 if progressed else tool_run.stalled + 1
+        cursor = self._cursor
+        if cursor is None:
+            return
+        step = cursor.current(phase)
+        done = action is not None and step is not None and action.type == step.action.get("type")
+        if done and (session.rejections == rejections or forced):  # a forced step that fails is not retried
+            cursor.advance(phase)
+        elif not forced:
+            cursor.waited += 1
+        cursor.sync(session.phase)
+
+    async def _playbook_action(self, session: LeadSession, tool_run: _ToolRun) -> Action | SpawnDebugger | None:
+        """The playbook's step, sent by the harness when the lead did not send it within PLAYBOOK_PATIENCE steps.
+        Worker steps are skipped when the run has no subagents, or nothing to wait for."""
+        cursor = self._cursor
+        if cursor is None:
+            return None
+        while (step := cursor.current(session.phase)) is not None:
+            kind = step.action.get("type")
+            no_workers = session.subagents is None or (kind == "wait_subagents" and not session.subagents.pending_ids)
+            if kind in ("spawn_subagents", "wait_subagents") and no_workers:
+                cursor.advance(session.phase)
+                continue
+            break
+        if step is None or cursor.waited < PLAYBOOK_PATIENCE:
+            return None
+        pending = session.subagents.pending_ids if session.subagents else []
+        raw = cursor.action_json(session.phase, list(pending))
+        try:
+            action = parse_write_action(raw or "", session.phase, allow_give_up=False,
+                                        research_subagents=session.subagents is not None)
+        except ValidationError:
+            cursor.advance(session.phase)
+            return None
+        if step.authored and isinstance(action, Submit):
+            action = action.model_copy(update={"self_check": _observed(session) or action.self_check})
+        return action
+
+    async def _forward(self, objective: ActionObjective, session: LeadSession, tool_run: _ToolRun) -> RunOutcome | None:
+        """The next step of the current phase, taken by the harness after a stall (STALL_LIMIT steps, no progress)."""
+        phase = session.phase
+        self._events.emit("decision.made", agent_id="harness", phase=phase, payload={  # the controller's shape
+            "decision": "STALL", "decision_id": "STALL", "state": session.controller_state().model_dump(mode="json"),
+            "options": ["forward"], "choice": "forward", "confidence": 1.0, "source": "rules",
+            "reason": f"No progress in {phase.value} for {STALL_LIMIT} steps: the harness takes the next step"})
+        tool = tool_run.tool
+        if phase == Phase.RESEARCH:
+            if not session.knowledge:
+                session.observe_research(SearchDocs(type="search_docs", query=objective.task[:200], k=3))
+            await self._end_research(session, tool_run)
+            if session.phase == Phase.RESEARCH:
+                session.transition(Phase.SPEC, "Research stalled: write the spec from what you know")
+            return None
+        if phase == Phase.SPEC or tool is None:
+            session.recent.append('Next: write_spec. Send {"type": "write_spec", "spec": {...}} now.')
+            return None
+        if phase == Phase.BUILD:
+            missing = tool_run.missing_slots()
+            if missing:
+                slot = missing[0]
+                if tool_run.slot_writes[slot] >= SLOT_WRITE_CAP:
+                    tool_run.accepted.add(slot)  # the staging tests will show whether it works; REPAIR fixes it
+                    session.recent.append(f"{slot} was written {SLOT_WRITE_CAP} times: kept as it is. {_next_step(tool_run)}")
+                    return None
+                return await self._apply(WriteCode(type="write_code", tool=tool, slot=slot, content=""), session, tool_run)
+            if len(tool_run.cases) < 3:
+                return await self._apply(WriteTests(type="write_tests", tool=tool,
+                                                    cases=_tests_from_examples(self._workbench.state(tool))),
+                                         session, tool_run)
+            return await self._apply(StartTests(type="start_tests"), session, tool_run)
+        if phase == Phase.TEST:
+            return await self._apply(RunTests(type="run_tests", tool=tool), session, tool_run)
+        if phase == Phase.REPAIR:
+            if tool_run.research_before_repair:
+                failure = (tool_run.failed_attempts or [objective.task])[-1]
+                session.observe_research(SearchDocs(type="search_docs", query=failure[:200], k=3))
+                tool_run.research_before_repair = False
+                return None
+            if tool_run.changed_since_test:
+                return await self._apply(StartTests(type="start_tests"), session, tool_run)
+            return await self._apply(WriteCode(type="write_code", tool=tool, slot="tool_body", content=""),
+                                     session, tool_run)
+        if phase == Phase.REGISTER:
+            return await self._apply(RegisterTool(type="register_tool", tool=tool), session, tool_run)
+        if phase == Phase.EXECUTE:
+            examples = self._workbench.state(tool).spec.examples
+            args = examples[0].args if examples else {}
+            return await self._apply(CallTool(type="call_tool", tool=tool, args=args), session, tool_run)
+        if phase == Phase.SELF_CHECK:
+            await self._apply(ApiProbe(type="api_probe", path=self._research_probe_path or "/", params={}),
+                              session, tool_run)
+            if session.phase == Phase.SELF_CHECK:
+                session.transition(Phase.SUBMIT, "Self-check stalled: report what was observed")
+            return None
+        if phase == Phase.SUBMIT:
+            observed = _observed(session) or "No self-check observation was recorded."
+            return await self._apply(Submit(type="submit", summary=f"Ran {tool} on the live app.", self_check=observed),
+                                     session, tool_run)
+        return None
+
+    async def _apply(self, action: Action | SpawnDebugger, session: LeadSession, tool_run: _ToolRun) -> RunOutcome | None:
+        """Carry out one action, from the lead, the demo playbook or the stall watchdog. A RunOutcome ends the run."""
+        if tool_run.tool and isinstance(getattr(action, "tool", None), str) and action.tool != tool_run.tool:
+            # One tool per run: a small model often renames it (even to an action name); act on the current one.
+            action = action.model_copy(update={"tool": tool_run.tool})
+        try:
+            match action:
+                case GiveUp():
+                    return session.finish("gave_up", action.reason, tools_built=tool_run.built)
+                case ApiProbe():
+                    success = await session.observe_probe(action)
+                    if success and session.phase == Phase.SELF_CHECK:
+                        session.transition(Phase.SUBMIT, "Completed a successful live self-check GET")
+                    elif session.phase == Phase.RESEARCH:
+                        tool_run.researched |= success
+                case StartSpec():
+                    if session.subagents and session.subagents.open_count:
+                        session.reject("Wait for the outstanding researchers before specifying the tool.")
+                    elif tool_run.researched and session.knowledge:
+                        session.transition(Phase.SPEC, "Retrieved docs and confirmed a public GET")
+                    else:
+                        session.reject("Retrieve relevant docs and complete a public GET before specifying the tool: "
+                                       'use {"type": "search_docs", "query": "...", "k": 3} and '
+                                       '{"type": "api_probe", "path": "/<resource>", "params": {}} first.')
+                case SpawnSubagents() | SpawnDebugger():
+                    await self._spawn_workers(action, session, tool_run)
+                case WaitSubagents():
+                    await self._collect_workers(action, session, tool_run)
+                case Note() if session.phase == Phase.RESEARCH:
+                    if _near_duplicate(action.text, tool_run.research_notes):
+                        session.reject("You already noted this. Search for something new, or use start_spec.")
+                        return None
+                    tool_run.research_notes.append(action.text)
+                    session.observe_research(action)
+                case WriteSpec():
+                    spec = action.spec.model_copy(update={"version": "0.1.0"})
+                    state = await self._workbench.write_spec(spec)
+                    tool_run.tool = state.tool
+                    event = self._events.emit("tool.spec_written", phase=session.phase,
+                                              payload=state.model_dump(mode="json"))
+                    tool_run.artifact_events.append(event.event_id)
+                    session.transition(Phase.BUILD, "Stored the tool specification")
+                case WriteCode():
+                    self._check_tool(action.tool, tool_run)
+                    if session.subagents and (session.subagents.has_role("builder") or session.subagents.has_role("debugger")):
+                        session.reject("Collect the pending code or diagnosis before editing the tool.")
+                        return None
+                    if tool_run.research_before_repair:
+                        session.reject("Retrieve documentation about the staging failure before patching.")
+                        return None
+                    if session.phase == Phase.BUILD and tool_run.slot_ok.get(action.slot):
+                        session.reject(f"Slot {action.slot} already passed its checks. {_next_step(tool_run)}")
+                        return None
+                    resent_failing = (tool_run.slot_ok.get(action.slot) is False
+                                      and action.content == tool_run.slots.get(action.slot))
+                    if not action.content.strip() or resent_failing or self._lead_code_findings(action, tool_run):
+                        # Plain code per slot beats code inside JSON (PLAN §18.4c): redraft a failing lead draft.
+                        drafted = await self._draft_slot(action, session, tool_run)
+                        if drafted is None:
+                            return None
+                        action = drafted
+                    await self._write_slot(action, session, tool_run)
+                case WriteTests():
+                    self._check_tool(action.tool, tool_run)
+                    if session.subagents and session.subagents.has_role("test_writer"):
+                        session.reject("Collect the pending tests before editing them.")
+                        return None
+                    if session.phase == Phase.BUILD and len(tool_run.cases) >= 3 and not tool_run.missing_slots():
+                        session.reject(f"{len(tool_run.cases)} tests are already saved. {_next_step(tool_run)}")
+                        return None
+                    await self._write_tests(action, session, tool_run)
+                case StartTests():
+                    self._start_tests(session, tool_run)
+                case RunTests():
+                    self._check_tool(action.tool, tool_run)
+                    await self._run_tests(action.tool, session, tool_run)
+                case RegisterTool():
+                    self._check_tool(action.tool, tool_run)
+                    await self._register(action.tool, session, tool_run)
+                case CallTool():
+                    self._check_tool(action.tool, tool_run)
+                    await self._execute(action, session, tool_run)
+                case Submit():
+                    if not action.self_check.strip():
+                        session.reject("Describe the observed self-check.")
+                        return None
+                    self._events.emit("run.submitted", phase=session.phase, payload={
+                        "summary": action.summary, "self_check": action.self_check, "tools": tool_run.built,
+                    })
+                    return RunOutcome(
+                        status="submitted", tools_built=tool_run.built, summary=action.summary,
+                        self_check=action.self_check,
+                    )
+                case _:
+                    if session.observe_research(action):
+                        tool_run.research_before_repair = False
+        except WorkbenchError as exc:
+            if exc.code == "repair_limit":
+                raise RunStopped("budget_exhausted", exc.message) from exc
+            session.reject(f"{exc.code}: {exc.message}")
+        except RegistryError as exc:
+            raise RunStopped("gave_up", str(exc)) from exc
+        except ResearchError as exc:
+            session.reject(str(exc))
+        return None
 
     async def _guided_research(self, objective: ActionObjective, session: LeadSession, tool_run: _ToolRun) -> None:
         """RESEARCH as fixed scoped subagents (agentos/harness/guided.py), then SPEC without a lead decision."""
         assert self._research_model_for is not None and self._research_probe_path is not None
         tool_run.researched |= await session.observe_probe(
             ApiProbe(type="api_probe", path=self._research_probe_path, params={}))
-        answers = await guided_research(objective.task, self._research_model_for, self._docs, self._events)
+        questions = self._playbook.research_questions() if self._playbook is not None else None
+        answers = await guided_research(objective.task, self._research_model_for, self._docs, self._events,
+                                        questions=questions)
         session.tokens += sum(answer.tokens for answer in answers)
         for answer in answers:
             for chunk in answer.chunks[:1]:
@@ -407,7 +590,8 @@ class WriteHarness:
             state = self._workbench.state(tool_run.tool)
             inputs = WorkInput(spec=state.spec.model_copy(update={"version": state.version}),
                                research=tool_run.worker_research, slots=tool_run.slots,
-                               failure=state.last_report, evidence=[tool_run.last_test_event] if tool_run.last_test_event else [])
+                               failure=state.last_report, evidence=[tool_run.last_test_event] if tool_run.last_test_event else [],
+                               guides=self._playbook.guide(session.phase) if self._playbook is not None else {})
         assignments = manager.plan(action.tasks, session.budget_left(), self._budget.steps,
                                    phase=session.phase, inputs=inputs)
         if session.phase == Phase.REPAIR:
@@ -469,6 +653,8 @@ class WriteHarness:
             brief = f"Your last {action.slot} failed its check: {'; '.join(tool_run.slot_findings[action.slot])[:400]}. {brief}"
         if session.phase == Phase.REPAIR and state.last_report:
             brief = f"Repair after failing tests: {str(state.last_report)[:400]} {brief}"
+        if self._playbook is not None and (guide := self._playbook.guide(session.phase).get(action.slot)):
+            brief = f"{guide} {brief}"
         outcome = await write_slot(session.model, spec, merge_research(tool_run.worker_research), action.slot,
                                    tool_run.slots, check=local_check(spec, tool_run.slots), brief=brief,
                                    phase=session.phase)
@@ -498,6 +684,7 @@ class WriteHarness:
         result = await self._workbench.write_slot(action.tool, action.slot, action.content)
         session.repair_count = self._workbench.state(action.tool).repairs
         tool_run.slots[action.slot] = action.content
+        tool_run.slot_writes[action.slot] += 1
         own = [f for f in result.findings if f.slot in (None, action.slot)]
         tool_run.slot_ok[action.slot] = not own
         tool_run.slot_findings[action.slot] = [f.message for f in own]

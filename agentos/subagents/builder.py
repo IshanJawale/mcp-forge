@@ -123,7 +123,7 @@ async def write_slots(
     model: CompletionClient, spec: ToolSpec, notes: ResearchNotes | None, *, existing: Mapping[str, str] | None = None,
     only: Iterable[SlotName] | None = None, brief: str = "", last_check: Iterable[StaticFinding] | None = None,
     phase: Phase = Phase.BUILD, events: EventBus | None = None, agent_id: str = "builder",
-    token_budget: int | None = None,
+    token_budget: int | None = None, guides: Mapping[str, str] | None = None,
 ) -> tuple[dict[SlotName, str], list[SlotOutcome]]:
     """Write `only` (default: every slot, in BUILD_ORDER) on top of `existing`, each checked locally.
     Returns the full slot map and one outcome per slot attempted."""
@@ -137,8 +137,9 @@ async def write_slots(
         if token_budget is not None and used >= token_budget:
             break
         prior = [f for f in (last_check or []) if f.slot in (None, slot)]
-        outcome = await write_slot(model, spec, notes, slot, slots, check=local_check(spec, slots), brief=brief,
-                                   last_check=prior, phase=phase)
+        guide = (guides or {}).get(slot)  # a demo playbook's direction for this slot (agentos/harness/playbook.py)
+        outcome = await write_slot(model, spec, notes, slot, slots, check=local_check(spec, slots),
+                                   brief=f"{guide} {brief}".strip() if guide else brief, last_check=prior, phase=phase)
         used += outcome.tokens
         outcomes.append(outcome)
         if outcome.content is not None:

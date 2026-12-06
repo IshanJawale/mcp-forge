@@ -18,6 +18,7 @@ from agentos.builder.static_checks import check_slot
 from agentos.controller import LLMDecider
 from agentos.events import EventBus, JsonlSink
 from agentos.harness.factory_probe import FactoryProbe
+from agentos.harness.playbook import load_playbook
 from agentos.harness.readonly import AnswerObjective, ReadOnlyHarness
 from agentos.harness.session import RunBudget
 from agentos.harness.shop_probe import ShopProbe
@@ -133,7 +134,8 @@ async def _run(args: argparse.Namespace) -> int:
                             "research_subagents": args.research_subagents, "escalation_model": args.escalation_model},
                 decider=decider, research_model_for=research_model_for,
                 research_probe_for=lambda: _probe(app, http, args.version), escalation=escalation,
-                research_probe_path=app_profile(app).probe_path if args.research_subagents else None,
+                research_probe_path=app_profile(app).probe_path,
+                playbook=load_playbook(app, args.objective) if args.playbook else None,
             ).run(objective)
     print(json.dumps({
         "objective": objective.id,
@@ -164,6 +166,9 @@ def main() -> int:
     run.add_argument("--decision-model", help="Optional local model key for write-workflow decisions")
     run.add_argument("--subagents", "--research-subagents", dest="research_subagents", action="store_true",
                      help="Enable scoped workers on write objectives")
+    run.add_argument("--playbook", action="store_true",
+                     help="DEMO ONLY: follow the app's scripted demo directions (agentos/harness/playbooks/); "
+                          "never for experiment results")
     run.add_argument("--escalation-model", help="Optional second local model for write repair escalation")
     run.add_argument("--docs", choices=["hybrid", "fake"], default="hybrid",
                      help="hybrid = BM25 + bge-small + RRF (PLAN §12.1); fake = keyword overlap")

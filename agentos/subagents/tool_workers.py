@@ -35,6 +35,7 @@ class WorkInput(BaseModel):
     slots: dict[SlotName, str] | None = None
     failure: str | None = None
     evidence: list[str] = []
+    guides: dict[SlotName, str] = {}  # per-slot directions from a demo playbook; empty otherwise
 
 
 class ToolWorkerResult(BaseModel):
@@ -99,7 +100,7 @@ async def _build(agent_id: str, task: SubagentTask, inputs: WorkInput, budget: B
     slots, outcomes = await write_slots(
         model, inputs.spec, merge_research(inputs.research), existing=inputs.slots or {}, only=only, brief=brief,
         phase=Phase.REPAIR if inputs.slots else Phase.BUILD, events=events, agent_id=agent_id,
-        token_budget=budget.generated_tokens,
+        token_budget=budget.generated_tokens, guides=inputs.guides,
     )
     usage = BudgetLeft(steps=sum(o.attempts for o in outcomes), generated_tokens=sum(o.tokens for o in outcomes), probes=0)
     changed = {o.slot: slots[o.slot] for o in outcomes if o.content}

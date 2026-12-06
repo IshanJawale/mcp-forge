@@ -78,7 +78,7 @@ class LeadSession:
         self.allowed_types: list[str] = []
         self.recent: deque[str] = deque(maxlen=8)
         self.repeats: Counter[str] = Counter()
-        self.probes = self.tokens = self.parse_failures = 0
+        self.probes = self.tokens = self.parse_failures = self.rejections = 0
         self.steps_used = self.repair_count = 0
         self.test_pass_ratio: float | None = None
         self.objective_level: ObjectiveLevel | None = None
@@ -127,9 +127,10 @@ class LeadSession:
                     reason += (". write_spec needs spec.tool_name, spec.server_name, spec.endpoints_used (1+) "
                                "and spec.examples (2+)")
             self.reject(reason)
-            options = ("give_up",) if self.parse_failures >= 3 else ("continue",)
-            await self.controller.choose(self.controller_state(), "D4", options)
-            if self.parse_failures >= 3:
+            # A write run does not end on invalid replies: its stall watchdog takes the next step instead.
+            stop = self.parse_failures >= 3 and self.mode != "write"
+            await self.controller.choose(self.controller_state(), "D4", ("give_up",) if stop else ("continue",))
+            if stop:
                 raise RunStopped("gave_up", "Three consecutive invalid model actions") from exc
             return None
 
@@ -255,6 +256,7 @@ class LeadSession:
         )
 
     def reject(self, reason: str) -> None:
+        self.rejections += 1
         self.events.emit("action.rejected", phase=self.phase, payload={"reason": reason})
         self.recent.append(f"Rejected: {reason}")
 

@@ -111,10 +111,12 @@ async def ask(
 
 async def guided_research(
     task: str, model_for: Callable[[str], CompletionClient], docs: DocsIndex, events: EventBus,
+    questions: list[Question] | None = None,
 ) -> list[Answer]:
-    """Run every question's researcher in parallel (the builder server has parallel slots)."""
+    """Run every question's researcher in parallel (the builder server has parallel slots). `questions`
+    replaces the fixed ones (a demo playbook's objective-specific questions)."""
     jobs = []
-    for number, question in enumerate(questions_for(task), start=1):
+    for number, question in enumerate(questions or questions_for(task), start=1):
         agent_id = f"researcher-{number}"
         model = model_for(agent_id)
         tuned = getattr(model, "tuned", None)

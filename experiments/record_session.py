@@ -36,7 +36,8 @@ def line(event: Event) -> str:
     return f"[{event.seq:>4}] {event.type} {event.phase or ''} {json.dumps(detail, default=str)[:160]}"
 
 
-async def record(objective: str, config_name: str, data_dir: Path, keep: bool, budgets: dict[str, int]) -> dict:
+async def record(objective: str, config_name: str, data_dir: Path, keep: bool, budgets: dict[str, int],
+                 playbook: bool = False) -> dict:
     app_name, entry = find_objective(objective)
     config = load_configs()[config_name]
     control = build_app(data_dir)
@@ -47,7 +48,8 @@ async def record(objective: str, config_name: str, data_dir: Path, keep: bool, b
         env_id = env["env_id"]
         try:
             agent = (await client.post(f"/environments/{env_id}/agent",
-                                       json={"model": config.model, "config": config_name, "budgets": budgets})).json()
+                                       json={"model": config.model, "config": config_name, "budgets": budgets,
+                                             "playbook": playbook})).json()
             print(f"agent: {agent['state']} {agent.get('error') or ''}", flush=True)
             session = (await client.post("/sessions", json={"env_id": env_id, "objective_id": objective})).json()
             sid = session["session_id"]
@@ -105,10 +107,11 @@ def main() -> None:
     ap.add_argument("--steps", type=int, default=80, help="lead step budget")
     ap.add_argument("--time-s", type=int, default=600, help="wall-time budget in seconds")
     ap.add_argument("--no-save", action="store_true", help="don't write the fixture or manifest")
+    ap.add_argument("--playbook", action="store_true", help="DEMO ONLY: follow the scripted demo directions")
     ap.add_argument("--save-failed", action="store_true", help="also save a run the verifier failed")
     args = ap.parse_args()
     run = asyncio.run(record(args.objective, args.config, args.data_dir, args.keep,
-                             {"tokens": args.tokens, "steps": args.steps, "time_s": args.time_s}))
+                             {"tokens": args.tokens, "steps": args.steps, "time_s": args.time_s}, args.playbook))
     verdict = (run["result"] or {}).get("verifier") or {}
     if not args.no_save and (verdict.get("success") or args.save_failed):  # the demo replays passing runs
         save(args.objective, args.config, run)

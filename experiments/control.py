@@ -22,7 +22,7 @@ from experiments.grid import load_configs
 FIXTURES = ROOT / "tests" / "fixtures" / "llm"
 
 
-def build_app(data_dir: Path, *, replay_demo: bool = False, fixtures: Path = FIXTURES):
+def build_app(data_dir: Path, *, replay_demo: bool = False, fixtures: Path = FIXTURES, playbook: bool = False):
     if replay_demo:
         manager = FakeEnvManager()
         entries = json.loads((fixtures / "manifest.json").read_text(encoding="utf-8"))
@@ -84,7 +84,7 @@ def build_app(data_dir: Path, *, replay_demo: bool = False, fixtures: Path = FIX
         state = await manager.simenv(env_id, "live").stats()
         return {"request_count": state.request_seq, **state.stats}
 
-    return create_app(manager, run, data_dir=data_dir, stats=stats)
+    return create_app(manager, run, data_dir=data_dir, stats=stats, demo_playbook=playbook)
 
 
 def main() -> None:
@@ -94,7 +94,10 @@ def main() -> None:
     parser.add_argument("--replay-demo", action="store_true", help="Use recorded run fixtures and a fake environment")
     args = parser.parse_args()
     load_dotenv()  # BASETEN_* for the opt-in cloud provider; the key stays in this process and the gateway container
-    uvicorn.run(build_app(args.data_dir, replay_demo=args.replay_demo), host="127.0.0.1", port=args.port)
+    parser.add_argument("--playbook", action="store_true",
+                        help="DEMO ONLY: agents follow the scripted demo directions (agentos/harness/playbooks/)")
+    uvicorn.run(build_app(args.data_dir, replay_demo=args.replay_demo, playbook=args.playbook),
+                host="127.0.0.1", port=args.port)
 
 
 if __name__ == "__main__":

@@ -418,6 +418,12 @@ Small lead models do not research well on their own: in the FactorySim runs (TAS
 - The notes go to the lead's memory, the top chunk per question to its knowledge, and the run moves to SPEC with no lead decision. If no question is answered, the lead researches as before.
 - Lead-driven RESEARCH is bounded: near-duplicate notes are rejected, and after 15 steps or 4 notes the harness moves to SPEC (after its own GET if none succeeded).
 
+### 10.5 Hard progress rules (every write run)
+A write run never stops on a stuck lead. After 3 lead steps without progress (same phase, tool version, saved slots and tests, failed attempts, workers), the harness takes the phase's next step itself and logs a `decision.made` with `decision_id: STALL`. RESEARCH moves on to SPEC; BUILD drafts the next missing slot, keeps a slot as it is after 3 writes (the staging tests then decide), saves tests from the spec's examples when none were saved and starts the tests; TEST runs them; REPAIR drafts `tool_body` from the failure and re-runs the tests; REGISTER registers; EXECUTE calls the tool with the first example's args; SELF_CHECK probes the app's `probe_path`; SUBMIT reports what was observed. Invalid replies no longer end a write run after 3 in a row: the watchdog takes over. Budgets (steps, tokens, repairs, wall time) still end it. SPEC is the one phase the harness cannot do for the lead, except through a demo playbook.
+
+### 10.6 Demo playbooks (opt-in, never for results)
+`agentos/harness/playbooks/<app>.yaml` gives, per objective, the next action to send in every phase, the guided-research questions and per-slot guides for the builder (`agentos/harness/playbook.py`). The lead sees `DEMO DIRECTIONS` with the exact action; if it does not send it within 2 steps, the harness sends it (`action.proposed` with `agent_id: harness`, `forced: playbook`). The FactorySim playbook (M2, M5) shows every feature in order: 4 scoped researchers over the RAG docs, the spec, a builder subagent writing a first version that only diverts (the SOP's "common mistake"), SOP staging tests that catch it, a debugger subagent, the repaired version from the full SOP, registration, the live call, a metrics self-check and the report. Its contents come from the public docs only. Turned on by `--playbook` (CLI, `experiments.record_session`, `experiments.control` for every agent the Control Centre launches, or `AgentRequest.playbook`). The run config records `playbook: <objective>`; grid runs and result recordings never use it.
+
 ---
 
 ## 11. Decision LLM (controller)

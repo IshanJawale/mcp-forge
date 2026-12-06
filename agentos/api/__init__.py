@@ -170,9 +170,10 @@ class Sessions:
 
 def create_app(
     manager: EnvManager, run_objective: RunObjective, *, data_dir: Path, stats: ReadStats | None = None,
-    results_dir: Path | None = None, twin_events: bool = True,
+    results_dir: Path | None = None, twin_events: bool = True, demo_playbook: bool = False,
 ) -> FastAPI:
-    """`twin_events=False` (recorded replay) leaves env.twin events to the recording itself."""
+    """`twin_events=False` (recorded replay) leaves env.twin events to the recording itself. `demo_playbook`
+    turns the scripted demo directions on for agents whose request leaves `playbook` unset (demo only)."""
     sessions = Sessions(data_dir)
     results_dir = results_dir or ROOT / "data" / "results"
     factory = FactoryControl(manager, lambda env_id: env_id in sessions.active)
@@ -222,7 +223,8 @@ def create_app(
         available(env_id)
         # Budgets the request leaves out get the demo/recording values: the harness defaults (60 steps, 12k
         # tokens) are below what a 4B write run needs, so a Control Centre session could not succeed on them.
-        request = request.model_copy(update={"budgets": {**DEFAULT_AGENT_BUDGETS, **request.budgets}})
+        request = request.model_copy(update={"budgets": {**DEFAULT_AGENT_BUDGETS, **request.budgets},
+                                             "playbook": demo_playbook if request.playbook is None else request.playbook})
         return await manager.launch_agent(env_id, request)
 
     @app.post("/environments/{env_id}/version")

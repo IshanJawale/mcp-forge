@@ -69,7 +69,7 @@ uv run python -m agentos run --objective shopsim-platinum-maharashtra   # read-o
 uv run factorysim serve                                               # FactorySim: API :8000, admin :9000 (docker compose --profile factorysim up -d: 8100/9100, 8101/9101)
 docker build -f docker/factorysim.Dockerfile -t agentos/factorysim:dev .
 uv run python -m agentos run --objective factorysim-recover-m2-overheat   # FactorySim objective (inside the isolated harness)
-uv run python -m experiments.control --port 8765                        # Control API on real Docker sessions (--replay-demo: recordings)
+uv run python -m experiments.control --port 8765                        # Control API on real Docker sessions (--replay-demo: recordings; --playbook: scripted demo directions, demo only)
 cd dashboard && npm run dev -- -p 3100                                 # FORGE | Factory Control Centre UI
 ```
 Planned:

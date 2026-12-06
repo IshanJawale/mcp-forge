@@ -443,6 +443,7 @@ class DockerEnvManager:
         flags += f" --session-id {session_id}" if session_id else ""
         flags += " --decision-model decider" if decision_model else ""
         flags += " --research-subagents" if research_subagents else ""
+        flags += " --playbook" if rec.agent and rec.agent.playbook else ""
         sizes = rec.agent.budgets if rec.agent else {}
         for key, flag in (("steps", "--steps"), ("tokens", "--generated-tokens"),
                           ("probes", "--probes"), ("time_s", "--time-s")):
