@@ -382,7 +382,7 @@ class DockerEnvManager:
         `llm-builder` / `llm-decider` on its internal network. The key is passed by name, so it is read from the
         Control API's environment by the docker CLI and never appears in a command line."""
         name = f"agentos-{rec.env_id}-gateway"
-        settings = [x for var in ("BASETEN_MODEL", "BASETEN_MAX_CONCURRENCY", "BASETEN_MIN_INTERVAL_S")
+        settings = [x for var in ("BASETEN_MODEL", "BASETEN_MAX_CONCURRENCY", "BASETEN_MIN_INTERVAL_S", "BASETEN_MAX_TOKENS_FACTOR")
                     if self._environ.get(var) for x in ("-e", f"{var}={self._environ[var]}")]
         await self._step("start gateway", [
             "run", "-d", "--name", name, *_labels(rec.env_id), "--label", "agentos.role=relay",

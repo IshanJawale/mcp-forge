@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 from pathlib import Path
 from uuid import UUID
 
@@ -51,7 +52,8 @@ def build_app(data_dir: Path, *, replay_demo: bool = False, fixtures: Path = FIX
         # recorded env.twin events (FactorySim) animate the twin; do not add live twin events on top
         return create_app(manager, replay, data_dir=data_dir, twin_events=False)
 
-    manager = DockerEnvManager(results_dir=data_dir / "_harness")
+    manager = DockerEnvManager(results_dir=data_dir / "_harness",
+                               harness_image=os.environ.get("AGENTOS_HARNESS_IMAGE", "agentos/harness:dev"))  # a private tag for testing harness changes without retagging the shared image
     configs = load_configs()
 
     async def run(request, session_id: UUID, emit):
@@ -92,10 +94,10 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--data-dir", type=Path, default=ROOT / "data" / "control")
     parser.add_argument("--replay-demo", action="store_true", help="Use recorded run fixtures and a fake environment")
-    args = parser.parse_args()
-    load_dotenv()  # BASETEN_* for the opt-in cloud provider; the key stays in this process and the gateway container
     parser.add_argument("--playbook", action="store_true",
                         help="DEMO ONLY: agents follow the scripted demo directions (agentos/harness/playbooks/)")
+    args = parser.parse_args()
+    load_dotenv()  # BASETEN_* for the opt-in cloud provider; the key stays in this process and the gateway container
     uvicorn.run(build_app(args.data_dir, replay_demo=args.replay_demo, playbook=args.playbook),
                 host="127.0.0.1", port=args.port)
 

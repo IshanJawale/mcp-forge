@@ -40,8 +40,14 @@ from agentos.schemas.tools import (
     ToolSpec,
 )
 
+CALL_TIMEOUT_S = sandbox_limits().call_timeout_s
 SUITE_TIMEOUT_S = sandbox_limits().suite_timeout_s  # config/harness.yaml (PLAN §14.2)
 CRASH_CODES = {"internal_error", "bad_result", "timeout", "unreachable"}
+MAX_STALLS = 2  # consecutive calls that get no answer before the suite stops waiting for the tool
+
+
+class _Stalled(Exception):
+    """The tool stopped answering (typically an endless retry loop): every further call would burn a full call timeout."""
 _MISSING = object()
 _STEP = re.compile(r"([^.\[\]]+)|\[(\*|\d+)\]")
 
@@ -204,8 +210,17 @@ async def run_suite(spec: ToolSpec, slots: dict[str, str], cases: Sequence[TestC
     _, findings = check(spec, slots, checker)
     if findings:
         return TestReport(tool=spec.tool_name, version=spec.version, static_ok=False, static_findings=findings)
-    call: Caller = caller or (lambda url, s, args: call_tool(url, s, args))
+    raw_call: Caller = caller or (lambda url, s, args: call_tool(url, s, args))
     listing: Lister = lister or list_tools
+    stalls = 0
+
+    async def call(url: str, s: ToolSpec, args: dict[str, Any]) -> ToolCallResult:
+        nonlocal stalls
+        result = await raw_call(url, s, args)
+        stalls = stalls + 1 if (not result.ok and result.error and result.error.code == "timeout") else 0
+        if stalls >= MAX_STALLS:
+            raise _Stalled
+        return result
 
     results: list[TestResult] = []
     try:
@@ -223,6 +238,12 @@ async def run_suite(spec: ToolSpec, slots: dict[str, str], cases: Sequence[TestC
         done = {r.name for r in results}
         results.extend(TestResult(name=n, source="case", passed=False, message=f"suite timed out after {suite_timeout:g}s")
                        for n in planned if n not in done)
+    except _Stalled:
+        message = (f"the tool did not answer {MAX_STALLS} calls in a row (each waited {CALL_TIMEOUT_S:g}s): it is probably stuck "
+                   "in a retry loop; bound every retry (e.g. one retry, then raise ToolError) and never loop on an HTTP error")
+        done = {r.name for r in results}
+        results.extend(TestResult(name=n, source="case", passed=False, message=message) for n in planned if n not in done)
+        results.append(TestResult(name="builtin_tool_stalled", source="builtin", passed=False, message=message))
     finally:
         await target.stop()
     return TestReport(tool=spec.tool_name, version=spec.version, static_ok=True, results=results)

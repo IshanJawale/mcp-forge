@@ -135,6 +135,24 @@ def test_gateway_turns_null_content_into_a_string(relay: str):
     assert doc["choices"][0]["message"]["content"] == ""
 
 
+def test_structured_replies_keep_only_the_first_json_value(relay: str):
+    extra = '{"type": "write_code", "slot": "a"},\n{"type": "start_tests"}'
+    _Upstream.script = [(200, {"choices": [{"message": {"role": "assistant", "content": extra}}]}, {}),
+                        (200, {"choices": [{"message": {"role": "assistant", "content": extra}}]}, {})]
+    schema = {"type": "json_schema", "json_schema": {"name": "a", "schema": {"type": "object"}}}
+    _, structured = _post(relay, {"messages": [{"role": "user", "content": "act"}], "response_format": schema})
+    assert json.loads(structured["choices"][0]["message"]["content"]) == {"type": "write_code", "slot": "a"}
+    _, plain = _post(relay, {"messages": [{"role": "user", "content": "chat"}]})  # free text is left alone
+    assert plain["choices"][0]["message"]["content"] == extra
+
+
+def test_max_tokens_gets_headroom_but_a_ceiling(relay: str):
+    _Upstream.script = [(200, OK, {}), (200, OK, {})]
+    _post(relay, {"messages": [{"role": "user", "content": "x"}], "max_tokens": 300})
+    _post(relay, {"messages": [{"role": "user", "content": "x"}], "max_tokens": 100000})
+    assert [s[1]["max_tokens"] for s in _Upstream.seen] == [300, gateway._MAX_TOKENS_CEILING]  # fixture factor is 1.0
+
+
 def test_gateway_rejects_other_paths_and_bad_bodies(relay: str):
     assert _post(relay, {"no": "messages"})[0] == 400
     request = urllib.request.Request(relay + "/v1/embeddings", data=b"{}", method="POST")

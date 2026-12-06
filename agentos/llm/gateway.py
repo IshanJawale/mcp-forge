@@ -15,6 +15,7 @@ Environment:
     BASETEN_BASE_URL       default https://inference.baseten.co/v1 (host must end in baseten.co)
     BASETEN_MAX_CONCURRENCY  parallel upstream calls (default 2)
     BASETEN_MIN_INTERVAL_S   spacing between upstream calls (default 0.25), to stay under rate limits
+    BASETEN_MAX_TOKENS_FACTOR  multiplies the caller's max_tokens (default 2.0, ceiling 8192): cloud models are wordier
 """
 
 from __future__ import annotations
@@ -36,16 +37,19 @@ _KEEP = {"messages", "temperature", "max_tokens", "seed", "response_format", "st
 _RETRY_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
 _MAX_ATTEMPTS = 6
 _MAX_BODY = 4_000_000
+_MAX_TOKENS_CEILING = 8192
 
 
 class Upstream:
     """Rate-limit-aware client for one Baseten chat-completions endpoint."""
 
-    def __init__(self, api_key: str, model: str, base_url: str, concurrency: int, min_interval_s: float) -> None:
+    def __init__(self, api_key: str, model: str, base_url: str, concurrency: int, min_interval_s: float,
+                 max_tokens_factor: float = 1.0) -> None:
         url = urlparse(base_url)
         if url.scheme != "https" or not (url.hostname or "").endswith("baseten.co") or url.username or url.query:
             raise ValueError("BASETEN_BASE_URL must be an https baseten.co URL")
         self._key, self.model = api_key, model
+        self.max_tokens_factor = max(1.0, max_tokens_factor)
         self._url = base_url.rstrip("/") + "/chat/completions"
         self._slots = threading.BoundedSemaphore(max(1, concurrency))
         self._interval = max(0.0, min_interval_s)
@@ -73,9 +77,14 @@ class Upstream:
             return 599, json.dumps({"error": {"message": type(exc).__name__}}).encode(), None
 
     def chat(self, body: dict) -> tuple[int, bytes]:
+        structured = "response_format" in body
         payload = {k: v for k, v in body.items() if k in _KEEP}
         payload["model"] = self.model
         payload.setdefault("temperature", 0)
+        if isinstance(payload.get("max_tokens"), int):
+            # The harness caps output for 4B models (256-token notes, ~1000-token slots). Large cloud models are
+            # wordier (docstrings, fenced code) and would be cut off mid-statement, so give them room.
+            payload["max_tokens"] = min(_MAX_TOKENS_CEILING, int(payload["max_tokens"] * self.max_tokens_factor))
         with self._slots:
             dropped_schema = False
             for attempt in range(_MAX_ATTEMPTS):
@@ -96,12 +105,15 @@ class Upstream:
                         delay = 0.0
                     time.sleep(min(30.0, max(delay, 1.5 * (2 ** attempt))))
                     continue
-                return status, self._normalise(status, data)
+                return status, self._normalise(status, data, structured)
             return 429, json.dumps({"error": {"message": "upstream rate limit: retries exhausted"}}).encode()
 
     @staticmethod
-    def _normalise(status: int, data: bytes) -> bytes:
-        """Keep what LLMClient validates: string content (reasoning models may return null) and a model name."""
+    def _normalise(status: int, data: bytes, structured: bool = False) -> bytes:
+        """Keep what LLMClient validates: string content (reasoning models may return null) and a model name.
+
+        A grammar-constrained local model stops after one JSON value; a cloud model may append a second action
+        (two JSON objects back to back). With structured output requested, keep only the first JSON value."""
         if status != 200:
             return data
         try:
@@ -110,10 +122,23 @@ class Upstream:
                 message = choice.get("message") or {}
                 if message.get("content") is None:
                     message["content"] = ""
+                if structured:
+                    message["content"] = _first_json_value(message["content"])
                 choice["message"] = message
             return json.dumps(doc).encode()
         except ValueError:
             return data
+
+
+def _first_json_value(text: str) -> str:
+    start = text.find("{")
+    if start < 0:
+        return text
+    try:
+        _, end = json.JSONDecoder().raw_decode(text, start)
+    except ValueError:
+        return text
+    return text[start:end]
 
 
 def make_handler(upstream: Upstream) -> type[BaseHTTPRequestHandler]:
@@ -177,6 +202,7 @@ def main(argv: list[str] | None = None) -> int:
     upstream = Upstream(
         key, os.environ.get("BASETEN_MODEL") or DEFAULT_MODEL, os.environ.get("BASETEN_BASE_URL") or DEFAULT_BASE_URL,
         int(os.environ.get("BASETEN_MAX_CONCURRENCY", "2")), float(os.environ.get("BASETEN_MIN_INTERVAL_S", "0.25")),
+        float(os.environ.get("BASETEN_MAX_TOKENS_FACTOR", "2.0")),
     )
     print(f"forge-gateway: {upstream.model} via {upstream._url.rsplit('/chat', 1)[0]} on :{args.port}", flush=True)
     ThreadingHTTPServer((args.host, args.port), make_handler(upstream)).serve_forever()

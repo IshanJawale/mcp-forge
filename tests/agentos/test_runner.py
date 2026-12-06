@@ -199,6 +199,25 @@ def test_suite_timeout_fails_the_unfinished_cases_and_still_stops_the_tool():
     assert any("suite timed out" in r.message for r in report.results)
 
 
+def test_a_stalled_tool_stops_the_suite_after_two_timeouts_with_a_repair_hint():
+    caller = fake_caller({}, default=err("timeout", "no answer within 60s"))
+    report, target = run(caller=caller)
+    assert not report.passed and target.events[-1] == "stop"
+    assert len(caller.calls) == 2  # not one full call timeout per remaining case
+    stalled = [r for r in report.results if not r.passed and "retry loop" in r.message]
+    assert {r.name for r in stalled} >= {c.name for c in GOOD_CASES[1:]} | {"builtin_tool_stalled"}  # the first timeout is an ordinary failure
+
+
+def test_a_single_timeout_does_not_stop_the_suite():
+    answers = iter([err("timeout"), ok({"count": 13})] + [ok({"count": 520})] * 40)
+
+    async def call(url, spec, args):
+        return next(answers)
+
+    report, _ = run(caller=call)
+    assert not any(r.name == "builtin_tool_stalled" for r in report.results)
+
+
 WRITE_SPEC = SPEC.model_copy(update={"endpoints_used": ["POST /refunds"]})
 
 
