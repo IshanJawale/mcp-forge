@@ -73,7 +73,7 @@ async def record(objective: str, config_name: str, data_dir: Path, keep: bool, b
                 await client.delete(f"/environments/{env_id}")
 
 
-def save(objective: str, config_name: str, run: dict) -> None:
+def save(objective: str, config_name: str, run: dict, playbook: bool = False) -> None:
     model_key = load_configs()[config_name].model
     model = ModelsConfig.load(ROOT / "config" / "models.yaml").models[model_key]
     dest = FIXTURES / model_key / f"{objective}.jsonl"
@@ -90,6 +90,7 @@ def save(objective: str, config_name: str, run: dict) -> None:
         "quantization": model.quantization, "sha256": model.sha256, "seed": 42, "version": "v1", "docs": "hybrid",
         "log": dest.relative_to(ROOT).as_posix(), "status": result.get("outcome"), "answer": result.get("answer"),
         "verifier_success": bool(verifier.get("success")),
+        "playbook": playbook,  # a scripted demo run (PLAN §10.6), not an experiment result
         "llm_calls": sum(e.type == "llm.call" for e in events),
         "app_requests": sum(e.type in {"api.probe", "tool.called"} for e in events),
     })
@@ -114,7 +115,7 @@ def main() -> None:
                              {"tokens": args.tokens, "steps": args.steps, "time_s": args.time_s}, args.playbook))
     verdict = (run["result"] or {}).get("verifier") or {}
     if not args.no_save and (verdict.get("success") or args.save_failed):  # the demo replays passing runs
-        save(args.objective, args.config, run)
+        save(args.objective, args.config, run, args.playbook)
 
 
 if __name__ == "__main__":

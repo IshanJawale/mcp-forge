@@ -160,11 +160,12 @@
   "version": "v1",
   "docs": "hybrid",
   "log": "tests/fixtures/llm/builder-medium/factorysim-recover-m2-overheat.jsonl",
-  "status": "budget_exhausted",
+  "status": "submitted",
   "answer": null,
-  "verifier_success": false,
-  "llm_calls": 151,
-  "app_requests": 2
+  "verifier_success": true,
+  "playbook": true,
+  "llm_calls": 53,
+  "app_requests": 3
  },
  {
   "objective": "factorysim-recover-m5-jam",
@@ -177,10 +178,11 @@
   "version": "v1",
   "docs": "hybrid",
   "log": "tests/fixtures/llm/builder-medium/factorysim-recover-m5-jam.jsonl",
-  "status": "budget_exhausted",
+  "status": "submitted",
   "answer": null,
-  "verifier_success": false,
-  "llm_calls": 95,
+  "verifier_success": true,
+  "playbook": true,
+  "llm_calls": 53,
   "app_requests": 3
  }
 ]
