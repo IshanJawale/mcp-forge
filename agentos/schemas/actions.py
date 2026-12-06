@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 from enum import StrEnum
 from functools import lru_cache, reduce
 from operator import or_
@@ -80,7 +82,7 @@ class WriteCode(_Strict):
     type: Literal["write_code"]
     tool: str
     slot: SlotName
-    content: str
+    content: str = ""
 
 
 class WriteTests(_Strict):
@@ -248,6 +250,38 @@ def parse_action(
     return _action_adapter(phase, allow_give_up, "read_only" if read_only else "full").validate_json(raw)
 
 
+_FENCE = re.compile(r"^\s*```[a-zA-Z0-9_+-]*\s*\n(.*?)\n\s*```\s*$", re.S)
+
+
+def _normalize_raw_json(raw: str) -> str:
+    text = raw.strip()
+    match = _FENCE.match(text)
+    if match:
+        text = match.group(1).strip()
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return text
+    if isinstance(data, dict) and data.get("type") == "write_spec" and "spec" not in data and "tool_name" in data:
+        spec = {k: v for k, v in data.items() if k != "type"}
+        return json.dumps({"type": "write_spec", "spec": spec})
+    return text
+
+
+def allowed_write_actions(phase: Phase, *, allow_give_up: bool = False, research_subagents: bool = False) -> tuple[str, ...]:
+    profile = _WRITE_RESEARCH_MODELS if research_subagents else _WRITE_LEAD_MODELS
+    models = profile[phase]
+    if allow_give_up and GiveUp not in models:
+        models += (GiveUp,)
+    names: list[str] = []
+    for model in models:
+        ann = model.model_fields["type"].annotation
+        args = getattr(ann, "__args__", ())
+        if args:
+            names.append(str(args[0]))
+    return tuple(names)
+
+
 def write_action_schema(phase: Phase, *, allow_give_up: bool = False, research_subagents: bool = False) -> dict:
     return _action_adapter(phase, allow_give_up, "write_research" if research_subagents else "write_lead").json_schema()
 
@@ -255,4 +289,6 @@ def write_action_schema(phase: Phase, *, allow_give_up: bool = False, research_s
 def parse_write_action(
     raw: str, phase: Phase, *, allow_give_up: bool = False, research_subagents: bool = False,
 ) -> Action | SpawnDebugger:
-    return _action_adapter(phase, allow_give_up, "write_research" if research_subagents else "write_lead").validate_json(raw)
+    return _action_adapter(phase, allow_give_up, "write_research" if research_subagents else "write_lead").validate_json(
+        _normalize_raw_json(raw)
+    )

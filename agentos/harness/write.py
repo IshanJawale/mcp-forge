@@ -12,7 +12,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, JsonValue
 
-from agentos.builder.workbench import REQUIRED_SLOTS, Workbench, WorkbenchError
+from agentos.builder.workbench import MIN_TEST_CASES, REQUIRED_SLOTS, Workbench, WorkbenchError
 from agentos.controller import Decider, ErrorCategory, ObjectiveLevel
 from agentos.events import EventBus
 from agentos.harness.context import ContextLimits, write_messages
@@ -65,6 +65,7 @@ class _ToolRun:
     tool: str | None = None
     researched: bool = False
     slots: dict[SlotName, str] = field(default_factory=dict)
+    clean_slots: set[SlotName] = field(default_factory=set)
     cases: list[TestCase] = field(default_factory=list)
     artifact_events: list[UUID] = field(default_factory=list)
     failed_attempts: list[str] = field(default_factory=list)
@@ -106,7 +107,18 @@ def _context(
     artifacts = []
     if tool_run.tool:
         state = workbench.state(tool_run.tool)
-        artifacts.append(f"{state.tool}@{state.version} · {state.lifecycle} · {state.test_cases} saved cases")
+        filled = ", ".join(state.slots_filled) or "none"
+        artifacts.append(
+            f"{state.tool}@{state.version} · {state.lifecycle} · slots written: {filled} · {state.test_cases} saved cases"
+        )
+        if session.phase == Phase.BUILD:
+            code_ready = all(slot in state.slots_filled for slot in REQUIRED_SLOTS)
+            if code_ready and state.test_cases >= MIN_TEST_CASES:
+                artifacts.append("Ready: required code and tests are saved. Call start_tests now.")
+            elif code_ready:
+                artifacts.append(
+                    f"Code ready: write at least {MIN_TEST_CASES} tests with write_tests (do not rewrite clean slots)."
+                )
         if state.last_report:
             artifacts.append(state.last_report[:800])
         if session.phase == Phase.REPAIR:
@@ -338,7 +350,19 @@ class WriteHarness:
         session.recent.append(f"Saved {state.test_cases} tests for {state.tool}")
 
     async def _write_slot(self, action: WriteCode, session: LeadSession, tool_run: _ToolRun) -> None:
-        if tool_run.slots.get(action.slot) == action.content:
+        if session.phase == Phase.BUILD and action.slot in tool_run.clean_slots:
+            state = self._workbench.state(action.tool)
+            if state.test_cases < MIN_TEST_CASES:
+                session.reject(
+                    f"Slot {action.slot} is already written and passed static checks. "
+                    f"Write at least {MIN_TEST_CASES} tests with write_tests next."
+                )
+            else:
+                session.reject(
+                    f"Slot {action.slot} is already written and tests are ready. Call start_tests now."
+                )
+            return
+        if tool_run.slots.get(action.slot) == action.content and action.content:
             session.reject(f"Slot {action.slot} already contains this code.")
             return
         previous = self._workbench.state(action.tool).version
@@ -346,7 +370,11 @@ class WriteHarness:
         session.repair_count = self._workbench.state(action.tool).repairs
         tool_run.slots[action.slot] = action.content
         tool_run.changed_since_test = True
-        session.repeats.clear()
+        if result.ok:
+            tool_run.clean_slots.add(action.slot)
+            session.repeats.clear()
+        else:
+            tool_run.clean_slots.discard(action.slot)
         event = self._events.emit("tool.code_written", phase=session.phase, payload={
             "tool": action.tool, "version": result.version, "slot": action.slot, "content": action.content,
         })
@@ -410,6 +438,7 @@ class WriteHarness:
             switch = await session.controller.choose(session.controller_state(), "D5", ("stay", "escalate_to_large"))
             if switch.decision == "escalate_to_large":
                 tool_run.active_model, session.model = self._escalation
+        tool_run.clean_slots.clear()
         session.transition(Phase.REPAIR, "A staging test failed")
 
     async def _register(self, tool: str, session: LeadSession, tool_run: _ToolRun) -> None:

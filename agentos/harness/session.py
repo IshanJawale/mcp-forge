@@ -23,6 +23,7 @@ from agentos.schemas.actions import (
     SearchDocs,
     SpawnDebugger,
     action_schema,
+    allowed_write_actions,
     parse_action,
     parse_write_action,
     write_action_schema,
@@ -105,7 +106,19 @@ class LeadSession:
         except ValidationError as exc:
             self.parse_failures += 1
             self.error_categories.append("invalid_action")
-            self.reject(exc.errors(include_input=False)[0]["msg"])
+            err = exc.errors(include_input=False)[0]
+            loc = ".".join(str(part) for part in err.get("loc", ()))
+            detail = f"{loc}: {err['msg']}" if loc else err["msg"]
+            if response.finish_reason == "length":
+                detail = f"JSON truncated at max_tokens ({detail}). Keep JSON fields and schemas concise."
+            if self.mode == "write":
+                allowed = ", ".join(allowed_write_actions(
+                    self.phase, allow_give_up=allow_give_up, research_subagents=self.subagents is not None,
+                ))
+                detail = f"{detail} (allowed in {self.phase.value}: {allowed})"
+                if self.phase == Phase.SPEC:
+                    detail += " · write_spec requires spec.tool_name, spec.server_name, spec.endpoints_used[1+], and spec.examples[2+]"
+            self.reject(detail)
             options = ("give_up",) if self.parse_failures >= 3 else ("continue",)
             await self.controller.choose(self.controller_state(), "D4", options)
             if self.parse_failures >= 3:

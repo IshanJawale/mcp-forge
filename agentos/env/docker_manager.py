@@ -223,7 +223,7 @@ class DockerEnvManager:
             "--network", _ctrl_net(rec.env_id), "--network-alias", f"simapp-{role}-admin",
             "-p", "127.0.0.1::8000", "-p", "127.0.0.1::9000",
             "-e", f"SIMAPP_ADMIN_TOKEN={rec.token}",
-            self._simapp_image, "serve", "--host", "0.0.0.0", "--admin-host", f"simapp-{role}-admin",
+            self._simapp_image, "serve", "--host", "0.0.0.0", "--admin-host", f"simapp-{role}-admin",  # nosec B104  # binds inside the app container; host ports are 127.0.0.1 only
             "--role", role, "--seed", str(rec.app.seed), "--version", rec.app.version,
         ])
         await self._step(f"connect {role}", ["network", "connect", "--alias", f"simapp-{role}",
@@ -311,7 +311,7 @@ class DockerEnvManager:
             raise EnvError("bad_state", f"cannot launch the agent in state {rec.state}")
         agent_net, labels = _agent_net(env_id), _labels(env_id)
         broker, harness = f"agentos-{env_id}-broker", f"agentos-{env_id}-harness"
-        hardened = ["--read-only", "--tmpfs", "/tmp", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"]
+        hardened = ["--read-only", "--tmpfs", "/tmp", "--cap-drop", "ALL", "--security-opt", "no-new-privileges"]  # nosec B108  # a tmpfs mount flag for a hardened container, not a host temp file
         try:
             await self._step("create agent network", ["network", "create", "--internal", *labels, agent_net], 60.0)
             rec.networks.append(agent_net)

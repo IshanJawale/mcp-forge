@@ -354,3 +354,105 @@ def test_escalation_uses_the_second_model_without_repeating_a_live_call():
     assert repair.calls
     assert any(e.type == "decision.made" and e.payload["choice"] == "escalate_to_large" for e in events)
     assert wb.calls == []
+
+
+def test_spec_validation_errors_report_field_paths_and_truncation_guidance():
+    spec_payload = build_actions()[3]["spec"]
+    bad_examples = json.dumps({"type": "write_spec", "spec": {**spec_payload, "examples": spec_payload["examples"][:1]}})
+    actions = [
+        build_actions()[0],
+        PROBE,
+        {"type": "start_spec"},
+    ]
+    replies = [
+        *[LLMResult(text=json.dumps(a), model="script", completion_tokens=1) for a in actions],
+        LLMResult(text=bad_examples, model="script", completion_tokens=1),
+        LLMResult(text='{"type":"write_spec","spec":{"tool_name":"x"', model="script", completion_tokens=1024, finish_reason="length"),
+        LLMResult(text=json.dumps({"type": "write_spec", "spec": spec_payload}), model="script", completion_tokens=1),
+        {"type": "give_up", "reason": "Done checking"},
+    ]
+    # Convert final dict to LLMResult
+    replies[-1] = LLMResult(text=json.dumps(replies[-1]), model="script", completion_tokens=1)
+    events = []
+    outcome = asyncio.run(WriteHarness(
+        FakeLLM(replies), FakeDocs(), PublicProbe(), FakeWorkbench(), EventBus(uuid4(), events.append),
+        budget=WriteBudget(steps=10),
+    ).run(OBJECTIVE))
+    assert outcome.status == "gave_up"
+    rejections = [e.payload["reason"] for e in events if e.type == "action.rejected"]
+    assert any("spec.examples" in r and "allowed in SPEC" in r for r in rejections)
+    assert any("truncated at max_tokens" in r for r in rejections)
+
+
+def test_parse_write_action_normalizes_fenced_and_flat_write_spec():
+    from pydantic import ValidationError
+
+    spec_payload = build_actions()[3]["spec"]
+    fenced = f"```json\n{json.dumps({'type': 'write_spec', 'spec': spec_payload})}\n```"
+    assert parse_write_action(fenced, Phase.SPEC).spec.tool_name == TOOL
+    flat = json.dumps({"type": "write_spec", **spec_payload})
+    assert parse_write_action(flat, Phase.SPEC).spec.tool_name == TOOL
+    with pytest.raises(ValidationError):
+        parse_write_action(json.dumps({"type": "write_spec", **{**spec_payload, "examples": []}}), Phase.SPEC)
+
+
+def test_build_rejects_rewriting_clean_slot_and_shows_filled_slots_in_artifacts():
+    wb = FakeWorkbench(
+        test_reports={TOOL: [pass_report("eligible", "repeatable", "count_all")]},
+        call_results={TOOL: [{"refunded": 2}]},
+    )
+    actions = [
+        *build_actions()[:5],  # through write_code tool_body (clean)
+        {"type": "write_code", "tool": TOOL, "slot": "tool_body", "content": "return {'refunded': 99}"},
+        {"type": "write_tests", "tool": TOOL, "cases": TESTS},
+        {"type": "write_code", "tool": TOOL, "slot": "tool_body", "content": "return {'refunded': 88}"},
+        {"type": "start_tests"},
+        {"type": "run_tests", "tool": TOOL},
+        {"type": "register_tool", "tool": TOOL},
+        {"type": "call_tool", "tool": TOOL, "args": {}},
+        PROBE,
+        {"type": "submit", "summary": "Complete", "self_check": "Checked refunds"},
+    ]
+    events = []
+    model = FakeLLM(LLMResult(text=json.dumps(action), model="script", completion_tokens=1) for action in actions)
+    outcome = asyncio.run(WriteHarness(
+        model, FakeDocs(), PublicProbe(), wb, EventBus(uuid4(), events.append),
+    ).run(OBJECTIVE))
+    assert outcome.status == "submitted"
+    rejections = [e.payload["reason"] for e in events if e.type == "action.rejected"]
+    assert any("write_tests next" in r for r in rejections)
+    assert any("Call start_tests now" in r for r in rejections)
+    # Only the first clean write_code reached FakeWorkbench
+    assert [e.payload["content"] for e in events if e.type == "tool.code_written"] == ["return {'refunded': 1}"]
+    assert "slots written: tool_body" in model.calls[5][0][1]["content"]
+    assert "Ready: required code and tests are saved" in model.calls[7][0][1]["content"]
+
+
+def test_build_allows_rewriting_slot_that_failed_static_checks():
+    from agentos.schemas.tools import StaticFinding
+
+    def checker(_tool, _slot, code):
+        if "BAD_CALL" in code:
+            return [StaticFinding(rule="banned_call", message="BAD_CALL not allowed", slot="tool_body", line=1)]
+        return []
+
+    wb = FakeWorkbench(
+        slot_findings=checker,
+        test_reports={TOOL: [pass_report("eligible", "repeatable", "count_all")]},
+        call_results={TOOL: [{"refunded": 2}]},
+    )
+    actions = [
+        *build_actions()[:4],
+        {"type": "write_code", "tool": TOOL, "slot": "tool_body", "content": "BAD_CALL()"},
+        {"type": "write_code", "tool": TOOL, "slot": "tool_body", "content": "return {'refunded': 2}"},
+        {"type": "write_tests", "tool": TOOL, "cases": TESTS},
+        {"type": "start_tests"},
+        {"type": "run_tests", "tool": TOOL},
+        {"type": "register_tool", "tool": TOOL},
+        {"type": "call_tool", "tool": TOOL, "args": {}},
+        PROBE,
+        {"type": "submit", "summary": "Fixed static error", "self_check": "Checked refunds"},
+    ]
+    outcome, events = run_script(actions, wb)
+    assert outcome.status == "submitted"
+    assert [e.payload["ok"] for e in events if e.type == "tool.static_check"] == [False, True]

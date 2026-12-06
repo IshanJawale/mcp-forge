@@ -7,11 +7,12 @@ Retrieve relevant docs and verify a public GET. Use start_spec when ready to spe
 
 ## SPEC
 
-Use write_spec for one tool. Provide JSON Schemas, documented endpoints, and two examples.
+Use write_spec for one tool. Keep descriptions and schemas short; include documented endpoints and at least two examples.
+Example: {"type": "write_spec", "spec": {"tool_name": "snake_case", "server_name": "app", "description": "Short summary", "input_schema": {"type": "object", "properties": {}, "required": []}, "output_schema": {"type": "object"}, "endpoints_used": ["GET /path"], "handles": [], "examples": [{"description": "case 1", "args": {}}, {"description": "case 2", "args": {}}]}}
 
 ## BUILD
 
-Write one template slot at a time using write_code. Slots are imports_extra, helpers, auth_logic, request_logic, and tool_body. Write at least three tests as data with write_tests. Use start_tests when ready.
+Write each needed slot once using write_code (slots: imports_extra, helpers, auth_logic, request_logic, tool_body). Do not rewrite a slot that already passed static checks; once tool_body is written, write at least three tests with write_tests, then call start_tests.
 
 ## TEST
 

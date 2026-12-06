@@ -217,14 +217,13 @@ def _execute_slot_in_sandbox(
             "ToolError": ToolError,
         }
         if slots.get("imports_extra"):
-            exec(slots["imports_extra"], namespace)  # noqa: S102
+            exec(slots["imports_extra"], namespace)  # nosec B102: runs after check_slot static allowlist
         if slots.get("helpers"):
-            exec(slots["helpers"], namespace)  # noqa: S102
-        params_sig = ", ".join(f"{k}={v!r}" for k, v in args.items())
+            exec(slots["helpers"], namespace)  # nosec B102: runs after check_slot static allowlist
         fn_src = f"def _run({', '.join(args.keys())}):\n" + textwrap.indent(slots["tool_body"], "    ")
-        exec(fn_src, namespace)  # noqa: S102
+        exec(fn_src, namespace)  # nosec B102: runs after check_slot static allowlist
         try:
-            result = eval(f"_run({params_sig})", namespace)  # noqa: S307
+            result = namespace["_run"](**args)
             return result if isinstance(result, dict) else {"result": result}
         except ToolError as exc:
             return {"error": {"code": exc.code, "message": exc.message}}

@@ -120,7 +120,7 @@ def signature(input_schema: Mapping[str, Any]) -> tuple[str, str]:
 
 def _env() -> Environment:
     return Environment(loader=FileSystemLoader(TEMPLATE_DIR), undefined=StrictUndefined, keep_trailing_newline=True,
-                       autoescape=False)  # nosec B701: renders Python source, not HTML
+                       autoescape=False)  # nosec B701  # renders Python source, not HTML
 
 
 def render(spec: ToolSpec, slots: Mapping[str, str]) -> RenderedTool:
