@@ -76,12 +76,12 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | S1 | Event bus + JSONL sink + event schemas | ✅ | PR #4 |
 | S2 | `LLMClient` + CPU llama.cpp profile | ✅ | PR #4. GPU serving moved to Ishan (I15) |
 | S3 | Action union + per-phase schemas + grammar check | 🟡 | Read-only and single-lead write schemas. The 0.8B smoke tests passed for every write phase. |
-| S4 | Agent loop, phase state machine, dispatch | 🟡 | Read-only and single-lead write loops use the isolated CLI. Live write acceptance and subagent integration are pending. |
+| S4 | Agent loop, phase state machine, dispatch | 🟡 | The isolated CLI supports read-only and write runs, plus opt-in scoped researchers for writes. Live write acceptance is pending. |
 | S5 | Context manager + observation normalisation | 🟡 | Configurable write context sections, priority for verified corrections, normalised probe and test observations |
 | S6 | Parser, repair prompts, guards, `api_probe` (GET-only) | 🟡 | Single-lead guards cover invalid replies, repetition, budgets, frozen repairs and live execution |
-| S7 | Lead + `researcher` prompts | 🟡 | read-only prompts exist; tune with I16 recordings (2 of 3 objectives run out of budget) |
-| S8 | Subagent manager | ⏳ | |
-| S9 | Controller: rules + Decision LLM behind a `Decider` interface, decision logging | ⏳ | log the full `ControllerState` (≤ 512 tokens) for I17 (PR #9) |
+| S7 | Lead + `researcher` prompts | 🟡 | Scoped researcher prompt and typed notes are wired into the write lead. Both research action grammars passed a local 0.8B smoke test. Live tuning is pending. |
+| S8 | Subagent manager | 🟡 | Parallel scoped research, budget accounting, typed result collection, timeout and cancellation are wired. Builder, test writer and debugger integration are pending. |
+| S9 | Controller: rules + Decision LLM behind a `Decider` interface, decision logging | 🟡 | Bounded decision traces, legal phase transitions, repair vs. doc research, and stop checkpoints are wired. D1 can approve a proposed research spawn. Other archetype decisions, model escalation, and experiment config wiring are pending. |
 | S10 | Naive ReAct baseline | ⏳ | |
 | S11 | Control API (FastAPI + SSE, record/replay) | ⏳ | against `FakeEnvManager` |
 | S12 | Frontend (Next.js) | 🟡 | FactorySim M4 fixture replay follows the proposal in `alternative.md`. The Control API and simulator projector feed are pending. |
@@ -106,4 +106,4 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | PR #10: rename to FORGE (decided) + FactorySim demo app (6 open questions in `alternative.md` §11) | ⏳ needs both | Ishan + Soham |
 | `poster/` (FORGE poster sources + renders) not committed | ⏳ commit sources, ignore `poster/out/` | Ishan |
 | Delete the merged `soham/read-only-harness` branch | ⏳ | Soham |
-| PR #9 asks for S9: `Decider` interface + full `ControllerState` logging | ⏳ | Soham |
+| PR #9 asks for S9: `Decider` interface + full `ControllerState` logging | 🟡 Interface and lead decision traces are implemented. Grid capture is pending. | Soham |

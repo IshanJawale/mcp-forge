@@ -219,3 +219,67 @@ def test_write_cli_requires_a_session_broker(tmp_path, monkeypatch, capsys):
         main()
     assert "Write objectives require the isolated session broker" in capsys.readouterr().err
     assert not list(tmp_path.iterdir())
+
+
+def test_controller_requires_a_docs_lookup_before_repairing_an_api_mismatch():
+    wb = FakeWorkbench(test_reports={TOOL: [
+        fail_report("count_all", "unknown parameter: refund reason"),
+        pass_report("eligible", "repeatable", "count_all"),
+    ]})
+    patch = {"type": "write_code", "tool": TOOL, "slot": "tool_body", "content": "return {'refunded': 2}"}
+    _, events = run_script([
+        *build_actions(), patch,
+        {"type": "search_docs", "query": "refunds and idempotency"}, patch,
+        {"type": "start_tests"}, {"type": "run_tests", "tool": TOOL},
+    ], wb)
+    choices = [e.payload["choice"] for e in events if e.type == "decision.made" and e.payload["decision"] == "D3"]
+    assert choices == ["re_research"]
+    assert any("Retrieve documentation" in e.payload["reason"] for e in events if e.type == "action.rejected")
+    assert [report.version for report in wb.history(TOOL)] == ["0.1.0", "0.1.1"]
+
+
+def test_decision_model_can_stop_before_live_execution_at_a_checkpoint():
+    class StopDecider:
+        async def decide(self, state, decision_id, options):
+            from agentos.controller import Decision
+
+            assert decision_id == "D4"
+            assert state.steps_used == 10 and options == ("continue", "give_up")
+            return Decision(decision="give_up", confidence=0.9, reason="No useful research remains")
+
+    actions = [{"type": "note", "text": f"Research note {step}", "sources": []} for step in range(10)]
+    wb = FakeWorkbench()
+    outcome, events = run_script(actions, wb, budget=WriteBudget(steps=20), decider=StopDecider())
+    assert outcome.status == "gave_up"
+    assert outcome.summary == "No useful research remains"
+    assert wb.calls == []
+    assert any(e.type == "decision.made" and e.payload["choice"] == "give_up" for e in events)
+
+
+def test_write_lead_waits_for_scope_results_before_leaving_research():
+    actions = [
+        {"type": "search_docs", "query": "refunds and idempotency"},
+        PROBE,
+        {"type": "spawn_subagents", "tasks": [{
+            "archetype": "researcher", "scope": "docs:orders", "brief": "Check orders", "budget_steps": 5,
+        }]},
+        {"type": "start_spec"},
+        {"type": "wait_subagents", "ids": ["researcher-1"]},
+        {"type": "start_spec"},
+    ]
+    responses = [LLMResult(text=json.dumps(action), model="script", completion_tokens=1) for action in actions]
+    child = FakeLLM([LLMResult(text='{"type":"give_up","reason":"No further evidence"}',
+                               model="researcher", completion_tokens=1)])
+    lead = FakeLLM(responses)
+    events = []
+    harness = WriteHarness(lead, FakeDocs(), PublicProbe(), FakeWorkbench(), EventBus(uuid4(), events.append),
+                           research_model_for=lambda _: child)
+    asyncio.run(harness.run(OBJECTIVE))
+
+    decisions = [event.payload for event in events if event.type == "decision.made"]
+    assert decisions[0]["decision_id"] == "D1" and decisions[0]["choice"] == "research_k(1)"
+    assert decisions[-1]["next"] == "SPEC" and decisions[-1]["state"]["open_subagents"] == 0
+    assert decisions[-1]["state"]["steps_used"] == 7
+    assert any("outstanding researchers" in e.payload["reason"] for e in events if e.type == "action.rejected")
+    assert "Partial research from researcher-1" not in lead.calls[4][0][1]["content"]
+    assert "Partial research from researcher-1" in lead.calls[5][0][1]["content"]
