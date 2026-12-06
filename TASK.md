@@ -107,12 +107,7 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 |---|---|---|
 | PR #10: rename to FORGE (decided) + FactorySim demo app (6 open questions in `alternative.md` §11) | ⏳ needs both | Ishan + Soham |
 | `poster/` (FORGE poster sources + renders) not committed | ⏳ commit sources, ignore `poster/out/` | Ishan |
-<<<<<<< HEAD
 | Delete the merged `soham/read-only-harness` branch | ✅ | Soham |
 | PR #9 asks for S9: `Decider` interface + full `ControllerState` logging | 🟡 Interface and lead traces are wired into write runs, including configured grid trials. Multi-model validation is pending. | Soham |
-=======
-| Delete the merged `soham/read-only-harness` branch | ⏳ | Soham |
-| PR #9 asks for S9: `Decider` interface + full `ControllerState` logging | ⏳ | Soham |
 | Primary model is now 4B Q3_K_M: develop against `builder-medium` recordings once I18 lands; subagent limit (3) must match the profile's `-np` | ⏳ tell Soham | Ishan → Soham |
-| PR #25 changed `LLMClient` (OpenAI `response_format` shape, `repeat_penalty`) | ⏳ tell Soham | Ishan → Soham |
->>>>>>> origin/main
+| PR #25 changed `LLMClient` (OpenAI `response_format` shape, `repeat_penalty`) | ✅ merged & integrated | Ishan → Soham |
