@@ -181,3 +181,30 @@ def test_an_unchanged_redraft_points_to_the_next_slot():
                 .run(OBJECTIVE))
     reasons = [e.payload["reason"] for e in events if e.type == "action.rejected"]
     assert any("already contains this code. Next: write_code for" in r for r in reasons)
+
+
+def test_once_slots_and_tests_are_saved_the_next_step_is_start_tests():
+    body = {"type": "write_code", "tool": TOOL, "slot": "tool_body", "content": "return {'refunded': 1}"}
+    actions = build_actions()
+    tests = next(a for a in actions if a["type"] == "write_tests")
+    index = next(i for i, a in enumerate(actions) if a["type"] == "write_code")
+    actions[index:index + 1] = [body]
+    at = next(i for i, a in enumerate(actions) if a["type"] == "write_tests")
+    actions.insert(at + 1, tests)  # the 4B rewrote saved tests instead of starting them
+    events = _run_lead_actions(actions)
+    reasons = [e.payload["reason"] for e in events if e.type == "action.rejected"]
+    assert any("tests are already saved. Next: start_tests." in r for r in reasons)
+
+
+def _run_lead_actions(actions):
+    script = [LLMResult(text=json.dumps(a), model="lead", completion_tokens=1) for a in actions]
+    script += [LLMResult(text=json.dumps(a), model="lead", completion_tokens=1) for a in (
+        {"type": "register_tool", "tool": TOOL}, {"type": "call_tool", "tool": TOOL, "args": {}},
+        {"type": "api_probe", "path": "/refunds", "params": {}},
+        {"type": "submit", "summary": "Done", "self_check": "Checked"})]
+    events = []
+    wb = FakeWorkbench(test_reports={TOOL: [pass_report("eligible", "repeatable", "count_all")]},
+                       call_results={TOOL: [{"refunded": 1}]})
+    asyncio.run(WriteHarness(FakeLLM(script), FakeDocs(), PublicProbe(), wb, EventBus(uuid4(), events.append))
+                .run(OBJECTIVE))
+    return events

@@ -70,6 +70,13 @@ class _ToolRun:
     slots: dict[SlotName, str] = field(default_factory=dict)
     slot_ok: dict[SlotName, bool] = field(default_factory=dict)  # last static check per written slot
     slot_findings: dict[SlotName, list[str]] = field(default_factory=dict)
+
+    def missing_slots(self) -> list[SlotName]:
+        """Slots still to write in BUILD_ORDER. Only tool_body (the last) is required, so once it passes
+        nothing is missing; imports_extra is never asked for."""
+        if self.slot_ok.get("tool_body"):
+            return []
+        return [n for n in BUILD_ORDER if n != "imports_extra" and not self.slot_ok.get(n)]
     cases: list[TestCase] = field(default_factory=list)
     artifact_events: list[UUID] = field(default_factory=list)
     failed_attempts: list[str] = field(default_factory=list)
@@ -131,6 +138,16 @@ def _context(
         attempts=reversed(tool_run.failed_attempts),
     )
 
+
+
+def _next_step(tool_run: _ToolRun) -> str:
+    """The one BUILD action that moves the run forward, from its state (a small model loops without it)."""
+    missing = tool_run.missing_slots()
+    if missing:
+        return f"Next: write_code for {missing[0]}."
+    if len(tool_run.cases) < 3:
+        return "Next: write_tests with at least three cases."
+    return "Next: start_tests."
 
 class WriteHarness:
     """Run the lead against an injected Workbench. The Workbench owns execution and isolation."""
@@ -235,9 +252,7 @@ class WriteHarness:
                             session.reject("Retrieve documentation about the staging failure before patching.")
                             continue
                         if session.phase == Phase.BUILD and tool_run.slot_ok.get(action.slot):
-                            todo = [n for n in BUILD_ORDER if n != "imports_extra" and n not in tool_run.slot_ok]
-                            session.reject(f"Slot {action.slot} already passed its checks. Next: "
-                                           + (f"write_code for {todo[0]}." if todo else "write_tests, then start_tests."))
+                            session.reject(f"Slot {action.slot} already passed its checks. {_next_step(tool_run)}")
                             continue
                         if not action.content.strip() or self._lead_code_findings(action, tool_run):
                             # Plain code per slot beats code inside JSON (PLAN §18.4c): redraft a failing lead draft.
@@ -250,6 +265,9 @@ class WriteHarness:
                         self._check_tool(action.tool, tool_run)
                         if session.subagents and session.subagents.has_role("test_writer"):
                             session.reject("Collect the pending tests before editing them.")
+                            continue
+                        if session.phase == Phase.BUILD and len(tool_run.cases) >= 3 and not tool_run.missing_slots():
+                            session.reject(f"{len(tool_run.cases)} tests are already saved. {_next_step(tool_run)}")
                             continue
                         await self._write_tests(action, session, tool_run)
                     case StartTests():
@@ -356,7 +374,7 @@ class WriteHarness:
             "cases": [case.model_dump(mode="json") for case in action.cases],
         })
         tool_run.artifact_events.append(event.event_id)
-        session.recent.append(f"Saved {state.test_cases} tests for {state.tool}")
+        session.recent.append(f"Saved {state.test_cases} tests for {state.tool}. {_next_step(tool_run)}")
 
     async def _draft_slot(self, action: WriteCode, session: LeadSession, tool_run: _ToolRun) -> WriteCode | None:
         """The lead named a slot without code: ask its model for the slot in plain code (I10 builder prompts)."""
@@ -375,7 +393,8 @@ class WriteHarness:
             session.reject(f"No usable code came back for {action.slot}; try write_code again.")
             return None
         if not outcome.content.strip():
-            session.recent.append(f"{action.slot}: nothing to add.")
+            tool_run.slot_ok[action.slot] = True  # an empty optional slot is done
+            session.recent.append(f"{action.slot}: nothing to add. {_next_step(tool_run)}")
             return None
         return action.model_copy(update={"content": outcome.content})
 
@@ -386,9 +405,7 @@ class WriteHarness:
 
     async def _write_slot(self, action: WriteCode, session: LeadSession, tool_run: _ToolRun) -> None:
         if tool_run.slots.get(action.slot) == action.content:
-            todo = [n for n in BUILD_ORDER if n != "imports_extra" and n not in tool_run.slots]
-            hint = f" Next: write_code for {todo[0]}." if todo else " Next: write_tests, then start_tests."
-            session.reject(f"Slot {action.slot} already contains this code.{hint}")
+            session.reject(f"Slot {action.slot} already contains this code. {_next_step(tool_run)}")
             return
         previous = self._workbench.state(action.tool).version
         result = await self._workbench.write_slot(action.tool, action.slot, action.content)
