@@ -51,6 +51,11 @@ class PromptError(ValueError):
     """A prompt template and its values do not match."""
 
 
+def code_rules() -> str:
+    """`prompts/code_rules.md`: the rules every slot write and edit follows (the 4B's recurring mistakes)."""
+    return (PROMPT_DIR / "code_rules.md").read_text(encoding="utf-8").strip()
+
+
 def load_prompt(archetype: Archetype) -> str:
     return (PROMPT_DIR / f"{archetype}.md").read_text(encoding="utf-8")
 
@@ -239,6 +244,7 @@ def builder_prompt(spec: ToolSpec, notes: ResearchNotes | None, slots: Mapping[s
         "notes": notes_block(notes),
         "slots": slots_block(slots),
         "last_check": check_block(last_check),
+        "rules": code_rules(),
     })
 
 

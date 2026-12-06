@@ -65,3 +65,8 @@ def test_undefined_names_are_found_across_the_whole_tool():
     _, findings = check(ref.spec, slots, check_slot)
     assert [(f.rule, f.slot, f.line) for f in findings] == [("undefined_name", "auth_logic", 3)]
     assert check(ref.spec, ref.slots, check_slot)[1] == []  # the reference tool is clean
+
+
+def test_an_unused_local_is_not_a_finding():
+    code = "def get_token():\n    resp = client.post('/x')\n    data = resp.json()\n    return API_KEY\n"
+    assert check_slot("t", "auth_logic", code) == []

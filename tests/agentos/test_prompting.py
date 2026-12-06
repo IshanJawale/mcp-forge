@@ -133,3 +133,10 @@ def test_contract_findings_catch_wrapped_missing_and_redefined_functions():
     assert msgs == ["get_token already defined in auth_logic: call it, do not define it again"]
     assert contract_findings("tool_body", "return {'count': 1}", {"auth_logic": auth}) == []
     assert [f.rule for f in contract_findings("helpers", "def helpers(x):\n    return x", {})] == ["slot_contract"]
+
+
+def test_builder_prompt_carries_the_code_rules():
+    text = builder_prompt(SPEC, NOTES, {})
+    assert "CODE RULES" in text
+    assert "Use the names you assigned" in text
+    assert "When editing, change only what LAST CHECK" in text
