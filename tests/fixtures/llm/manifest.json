@@ -150,23 +150,6 @@
   "app_requests": 2
  },
  {
-  "objective": "factorysim-recover-m5-jam",
-  "model": "builder-medium",
-  "config": "FSD-M",
-  "checkpoint": "ollama-qwen3.5-4b-q3_k_m.gguf",
-  "quantization": "Q3_K_M",
-  "sha256": "bf5438d3832635b1c3ffe6b724f458cea0b3628e3c5980183b82a4fc0a544f2c",
-  "seed": 42,
-  "version": "v1",
-  "docs": "hybrid",
-  "log": "tests/fixtures/llm/builder-medium/factorysim-recover-m5-jam.jsonl",
-  "status": "budget_exhausted",
-  "answer": null,
-  "verifier_success": false,
-  "llm_calls": 136,
-  "app_requests": 3
- },
- {
   "objective": "factorysim-recover-m2-overheat",
   "model": "builder-medium",
   "config": "FSD-M",
@@ -180,7 +163,24 @@
   "status": "budget_exhausted",
   "answer": null,
   "verifier_success": false,
-  "llm_calls": 91,
+  "llm_calls": 151,
   "app_requests": 2
+ },
+ {
+  "objective": "factorysim-recover-m5-jam",
+  "model": "builder-medium",
+  "config": "FSD-M",
+  "checkpoint": "ollama-qwen3.5-4b-q3_k_m.gguf",
+  "quantization": "Q3_K_M",
+  "sha256": "bf5438d3832635b1c3ffe6b724f458cea0b3628e3c5980183b82a4fc0a544f2c",
+  "seed": 42,
+  "version": "v1",
+  "docs": "hybrid",
+  "log": "tests/fixtures/llm/builder-medium/factorysim-recover-m5-jam.jsonl",
+  "status": "budget_exhausted",
+  "answer": null,
+  "verifier_success": false,
+  "llm_calls": 95,
+  "app_requests": 3
  }
 ]
