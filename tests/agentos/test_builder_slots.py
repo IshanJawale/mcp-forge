@@ -208,3 +208,14 @@ def _run_lead_actions(actions):
     asyncio.run(WriteHarness(FakeLLM(script), FakeDocs(), PublicProbe(), wb, EventBus(uuid4(), events.append))
                 .run(OBJECTIVE))
     return events
+
+
+def test_a_wrapped_tool_body_is_closed_with_a_return():
+    from agentos.harness.write import close_wrapped_body
+
+    wrapped = "def tool_body(order_ids=None, extra=1):\n    return {'n': len(order_ids or [])}\n"
+    closed = close_wrapped_body(wrapped, ["order_ids"])
+    assert closed.rstrip().endswith("return tool_body(order_ids=order_ids)")
+    assert check_slot(TOOL, "tool_body", closed) == []
+    assert close_wrapped_body("return {'a': 1}", ["x"]) == "return {'a': 1}"  # already returns
+    assert close_wrapped_body("def f():\n    return 1\n", ["x"]) == "def f():\n    return 1\n"  # no wrapper

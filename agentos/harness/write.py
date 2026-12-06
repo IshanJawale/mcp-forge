@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import json
 from collections.abc import Callable
@@ -142,6 +143,22 @@ def _context(
         attempts=reversed(tool_run.failed_attempts),
     )
 
+
+
+def close_wrapped_body(code: str, inputs: list[str]) -> str:
+    """A small model often writes tool_body as `def tool_body(...)` and never returns, so the tool returns None.
+    The slot is already the body of `_run(<inputs>)`: call the wrapper with the inputs it names and return that.
+    Anything else (no wrapper, or a top-level return already there) comes back unchanged."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return code
+    wrapper = next((n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "tool_body"), None)
+    if wrapper is None or any(isinstance(n, (ast.Return, ast.Raise)) for n in tree.body):
+        return code
+    params = [a.arg for a in (*wrapper.args.posonlyargs, *wrapper.args.args, *wrapper.args.kwonlyargs)]
+    call = ", ".join(f"{name}={name}" for name in params if name in inputs)
+    return code.rstrip() + f"\n\nreturn tool_body({call})\n"
 
 
 def _next_step(tool_run: _ToolRun) -> str:
@@ -408,6 +425,9 @@ class WriteHarness:
         return findings + contract_findings(action.slot, action.content, tool_run.slots)
 
     async def _write_slot(self, action: WriteCode, session: LeadSession, tool_run: _ToolRun) -> None:
+        if action.slot == "tool_body":
+            inputs = list(self._workbench.state(action.tool).spec.input_schema.get("properties") or {})
+            action = action.model_copy(update={"content": close_wrapped_body(action.content, inputs)})
         if tool_run.slots.get(action.slot) == action.content:
             session.reject(f"Slot {action.slot} already contains this code. {_next_step(tool_run)}")
             return
