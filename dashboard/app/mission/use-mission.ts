@@ -44,7 +44,18 @@ export function useMission() {
     apiJson<EnvStatus[]>("/environments")
       .then((all) => {
         const mine = all.filter((e) => e.app.app === "factorysim" && e.state !== "TORN_DOWN" && e.state !== "ERROR");
-        if (mine.length) setEnv(mine[mine.length - 1]);
+        if (!mine.length) return;
+        const cur = mine[mine.length - 1];
+        setEnv(cur);
+        // re-attach to this plant's latest session (a reload must not orphan a running agent)
+        apiJson<SessionInfo[]>("/sessions").then((all) => {
+          const mineS = all.filter((x) => x.env_id === cur.env_id);
+          if (mineS.length) {
+            const last = mineS[mineS.length - 1];
+            setSession(last);
+            if (last.status === "VERIFIED") apiJson<SessionResult>(`/sessions/${last.session_id}/result`).then(setResult).catch(() => {});
+          }
+        }).catch(() => {});
       })
       .catch(() => {});
   }, []);
@@ -74,6 +85,26 @@ export function useMission() {
         // keepalive
       }
     };
+    // Fallback when a proxy buffers the stream: poll the one-shot event dump until messages flow.
+    let lastMsg = 0;
+    const origOnMessage = es.onmessage;
+    es.onmessage = (msg) => { lastMsg = Date.now(); origOnMessage?.call(es, msg); };
+    const poll = setInterval(async () => {
+      if (Date.now() - lastMsg < 2500) return;
+      try {
+        const text = await (await fetch(`/control/sessions/${sessionId}/events?once=1`, { cache: "no-store" })).text();
+        const fresh: SessionEvent[] = [];
+        for (const line of text.split("\n")) {
+          if (!line.startsWith("data: ")) continue;
+          try { fresh.push(JSON.parse(line.slice(6))); } catch { /* partial line */ }
+        }
+        for (const ev of fresh) {
+          if (typeof ev.type !== "string" || typeof ev.seq !== "number") continue; // e.g. the final session summary
+          if (ev.type === "env.twin") { if (isTwinPayload(ev.payload)) setTwin(ev.payload); continue; }
+          setEvents((prev) => (prev.some((e) => e.seq === ev.seq) ? prev : [...prev, ev]));
+        }
+      } catch { /* retry next tick */ }
+    }, 1500);
     es.addEventListener("finished", (msg) => {
       es.close();
       const done: SessionInfo = JSON.parse((msg as MessageEvent).data);
@@ -83,7 +114,7 @@ export function useMission() {
       refreshEnv(envId);
     });
     es.onerror = () => es.close();
-    return () => es.close();
+    return () => { clearInterval(poll); es.close(); };
   }, [sessionId, envId, preview, refreshTools, refreshEnv]);
 
   const clearRun = useCallback(() => {

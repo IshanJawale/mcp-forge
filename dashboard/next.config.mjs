@@ -16,6 +16,7 @@ const plant = process.env.FORGE_SURFACE === "plant";
 export default {
   outputFileTracingRoot: root,
   turbopack: { root },
+  compress: false, // gzip would buffer the SSE streams that pass through the /control proxy
   distDir: plant ? ".next-plant" : ".next",
   async rewrites() {
     return {
