@@ -63,6 +63,14 @@ class StartSelfCheck(_Strict):
     type: Literal["start_self_check"]
 
 
+class StartSpec(_Strict):
+    type: Literal["start_spec"]
+
+
+class StartTests(_Strict):
+    type: Literal["start_tests"]
+
+
 class WriteSpec(_Strict):
     type: Literal["write_spec"]
     spec: ToolSpec
@@ -114,6 +122,14 @@ class SpawnSubagents(_Strict):
     tasks: list[SubagentTask] = Field(min_length=1, max_length=3)
 
 
+class ResearcherTask(SubagentTask):
+    archetype: Literal["researcher"]
+
+
+class SpawnResearchers(SpawnSubagents):
+    tasks: list[ResearcherTask] = Field(min_length=1, max_length=3)
+
+
 class DebuggerTask(SubagentTask):
     archetype: Literal["debugger"]
 
@@ -160,7 +176,8 @@ def _word_limit(value: str, limit: int) -> str:
 
 
 Action = Annotated[
-    SearchDocs | ReadDoc | ApiProbe | Note | StartSelfCheck | WriteSpec | WriteCode | WriteTests | RunTests
+    SearchDocs | ReadDoc | ApiProbe | Note | StartSelfCheck | StartSpec | StartTests | WriteSpec | WriteCode
+    | WriteTests | RunTests
     | RegisterTool | CallTool | SpawnSubagents | WaitSubagents | ProposeDocCorrection | Submit | GiveUp,
     Field(discriminator="type"),
 ]
@@ -183,10 +200,26 @@ _READ_ONLY_MODELS: dict[Phase, tuple[type[BaseModel], ...]] = {
     Phase.SUBMIT: (Submit, GiveUp),
 }
 
+_WRITE_LEAD_MODELS = {
+    **_PHASE_MODELS,
+    Phase.RESEARCH: (SearchDocs, ReadDoc, ApiProbe, Note, ProposeDocCorrection, StartSpec),
+    Phase.BUILD: (WriteCode, WriteTests, ReadDoc, Note, StartTests),
+    Phase.REPAIR: (SearchDocs, ReadDoc, ApiProbe, WriteCode, Note, ProposeDocCorrection, StartTests),
+}
+
+_WRITE_RESEARCH_MODELS = {
+    **_WRITE_LEAD_MODELS,
+    Phase.RESEARCH: (*_WRITE_LEAD_MODELS[Phase.RESEARCH], SpawnResearchers, WaitSubagents),
+}
+
 
 @lru_cache
-def _action_adapter(phase: Phase, allow_give_up: bool, read_only: bool) -> TypeAdapter:
-    models = (_READ_ONLY_MODELS if read_only else _PHASE_MODELS)[phase]
+def _action_adapter(
+    phase: Phase, allow_give_up: bool, profile: Literal["full", "read_only", "write_lead", "write_research"],
+) -> TypeAdapter:
+    profiles = {"full": _PHASE_MODELS, "read_only": _READ_ONLY_MODELS, "write_lead": _WRITE_LEAD_MODELS,
+                "write_research": _WRITE_RESEARCH_MODELS}
+    models = profiles[profile][phase]
     if allow_give_up and GiveUp not in models:
         models += (GiveUp,)
     action_union = reduce(or_, models)
@@ -196,10 +229,18 @@ def _action_adapter(phase: Phase, allow_give_up: bool, read_only: bool) -> TypeA
 
 
 def action_schema(phase: Phase, *, allow_give_up: bool = False, read_only: bool = False) -> dict:
-    return _action_adapter(phase, allow_give_up, read_only).json_schema()
+    return _action_adapter(phase, allow_give_up, "read_only" if read_only else "full").json_schema()
 
 
 def parse_action(
     raw: str, phase: Phase, *, allow_give_up: bool = False, read_only: bool = False
 ) -> Action | SpawnDebugger:
-    return _action_adapter(phase, allow_give_up, read_only).validate_json(raw)
+    return _action_adapter(phase, allow_give_up, "read_only" if read_only else "full").validate_json(raw)
+
+
+def write_action_schema(phase: Phase, *, allow_give_up: bool = False, research_subagents: bool = False) -> dict:
+    return _action_adapter(phase, allow_give_up, "write_research" if research_subagents else "write_lead").json_schema()
+
+
+def parse_write_action(raw: str, phase: Phase, *, allow_give_up: bool = False, research_subagents: bool = False) -> Action:
+    return _action_adapter(phase, allow_give_up, "write_research" if research_subagents else "write_lead").validate_json(raw)

@@ -349,6 +349,12 @@ against the objective's `answer_schema`. The initial read-only harness follows
 RESEARCH → SELF_CHECK → SUBMIT. The lead requests `start_self_check` after research and
 the rules controller requires a successful public GET in SELF_CHECK before submission.
 
+The single-lead write workflow uses the Workbench contract for staging tests,
+registration and live execution. The lead requests phase transitions with `start_spec`
+and `start_tests`. The harness checks research, code and test prerequisites, freezes
+the suite during repair through the Workbench, and stops on a failed live call because
+its effects may already have been applied.
+
 ### 9.4 Context manager
 Small models have small effective context windows. The context is assembled from fixed-budget slots (token counts are configurable; defaults assume an 8k effective window):
 
@@ -361,6 +367,10 @@ Small models have small effective context windows. The context is assembled from
 | artefacts | 1800 | current spec / code / test summary relevant to the phase |
 | recent trajectory | 1500 | last N actions + observations, each truncated |
 | attempt history | 400 | one-line summaries of previous failed attempts ("v0.1: missing pagination") |
+
+The single-lead write context uses configurable section limits estimated from UTF-8
+byte length. Verified corrections appear before raw doc text, and recent observations
+and failed attempts are shown newest first.
 
 Observations are **normalised before the model sees them**: HTTP errors become `{status, error_code, message, hint_headers}`; test failures become `test_name: expected X, got Y`; long JSON is shown as a schema and the first 3 items.
 
@@ -419,6 +429,13 @@ A separate local model served as `llm-decider`. The default is **Llama 3.2 1B In
 Output schema for every decision: `{decision: <enum>, confidence: 0–1, reason: str (≤40 words)}`, with constrained decoding.
 
 **Inputs** are a compact state summary: phase, step/budget used, last 3 observations normalised, test pass ratio, error categories so far, repair count.
+
+The lead logs the serialized state, legal options, selected action, source, and any fallback in
+each decision event. The write CLI can select a local controller with `--decision-model decider`.
+Hard phase gates still choose legal transitions. The active controller can require another docs
+lookup after a failed staging test or stop at a write checkpoint once half the step budget is used.
+The state uses a conservative 512-byte JSON limit. Subagent decisions and model escalation
+will use the same interface when those workflows are available.
 
 ### 11.2 Rule-based baseline
 Hand-written rules for the same decision points. Examples: start research subagents if the objective mentions ≥2 entities; on a test failure that contains HTTP 4xx do `re_research`, on an assertion failure do `repair`; give up when the budget is exhausted. Comparing the two answers RQ4.
@@ -531,7 +548,7 @@ Small models write code best **one slot at a time** (`write_code {slot, content}
 - The tool function's signature comes from `input_schema` (required parameters first; JSON types → Python hints; scalar defaults). Parameter names must be plain identifiers and must not clash with template names (`client`, `mcp`, ...).
 - The decorated tool calls `_run(...)`, which holds `tool_body`, and turns failures into the **error envelope** `{"error": {"code", "message", ...}}`: `ToolError(code, message)` raised by slot code → that code; `httpx.HTTPStatusError` → the API's own error code (or `http_<status>`) plus `status`; other `httpx` errors → `network_error`; any other exception → `internal_error`; a non-dict result → `bad_result`. The server never crashes on bad slot code.
 - MCP SDK 2.3.0 specifics: `MCPServer(name, version=...)`; host and port go to `run(transport="streamable-http", host="0.0.0.0", port=$MCP_PORT, stateless_http=True, json_response=True)`. Tool results arrive as JSON text in `content[0]` (no structured output); the test runner parses that.
-- **Re-check after each slot** (parse only, never executed on the host): each slot parses alone (`tool_body` as a function body), the rendered file parses, `imports_extra` holds only imports, `tool_body` returns or raises, slots don't redefine template names. Findings name the slot and the line inside it. Markdown fences and stray indentation are normalised. The S13 static checks (`check_slot`) plug in as a hook.
+- **Re-check after each slot** (parse only, never executed on the host): each slot parses alone (`tool_body` as a function body), the rendered file parses, `imports_extra` holds only imports, `tool_body` returns or raises, slots don't redefine template names. Findings name the slot and the line inside it. Markdown fences and stray indentation are normalised. The Sandbox Broker supplies the S13 `check_slot` hook by default.
 - Known-good tools (ToolSpec + slots) live in `hidden/shopsim/tools/` (the start of the I11 reference set); a `docker` test loads one in the hardened sandbox under the real SDK.
 
 ### 13.4 Tests as data
@@ -564,7 +581,11 @@ The harness runs each case: reset staging → call the tool over MCP in the sand
 - **Verified by `-m docker` tests against staging:** the known-good `count_customers` passes 7/7. Its broken variants in `hidden/shopsim/tools`: `no_pagination` (got 50), `ignores_state_filter` (got 34) and `returns_a_list` (`bad_result`) each fail the right test.
 
 ### 13.5 Static checks
-`ruff` (syntax/lint); an AST import allowlist (`httpx`, `json`, `time`, `datetime`, `re`, `math`, `typing`, `pydantic`, `mcp`); banned calls (`eval`, `exec`, `subprocess`, `os.system`, `socket`, `open` for writing, `__import__`); `bandit` medium+.
+Ruff checks syntax and lint. The AST check allows imports of `collections`, `httpx`, `json`, `time`, `datetime`, `re`, `math`, `typing`, `pydantic`, and `mcp`. It blocks operations such as `eval`, `exec`, `subprocess`, `os.system`, `socket`, writable `open`, and `__import__`. Bandit reports medium-severity or higher findings.
+
+The broker runs `check_slot(tool, slot, code)` before creating containers. Ruff and Bandit
+read source from standard input with tool-written suppressions disabled. Findings include
+slot-relative lines. An unavailable analyzer blocks the bundle.
 
 ### 13.6 Repair loop
 The Debugger receives: spec, current code, failing test results (normalised), relevant HTTP observations, and the attempt history. It outputs a `Diagnosis {symptom, suspected_cause, doc_query, fix_plan}`. The harness may run `doc_query` automatically and attach the results. The Builder then patches the named slots. Tests are frozen during repair: neither the spec nor the tests can be loosened to pass. Max 5 repairs, after which the controller decides between `respec` / `re_research` / `give_up`.
@@ -586,6 +607,11 @@ The Debugger receives: spec, current code, failing test results (normalised), re
 
 ### 13.7 Versions and provenance
 Each patch bumps the patch version (0.1.0 → 0.1.1). Each v2-driven fix bumps the minor version (the harness calls `ToolLedger.mark_app_changed` when the app version moves). Provenance records the spec, slot contents per version, test results, the model and config used, and the event IDs. All versions are kept, so the dashboard can show diffs between them.
+
+The SQLite `Registry` saves tested revisions with their spec, slots, suite, report, model,
+configuration and event IDs. It preserves each saved revision, marks passing revisions
+as registered, and returns per-slot diffs. The Workbench owns the mutable draft before
+the first test report and provides the session-specific database path.
 
 ---
 

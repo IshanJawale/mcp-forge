@@ -78,6 +78,13 @@ accepts `start_self_check` after a docs retrieval and a successful public GET. A
 GET in SELF_CHECK unlocks SUBMIT. The read-only harness ends the run after three consecutive
 invalid model actions.
 
+The single-lead write harness uses `start_spec` after doc retrieval and a successful
+public GET. BUILD and REPAIR use `start_tests` to request a staging run. BUILD requires
+a tool body and saved test cases. REPAIR requires a code change and reruns the frozen
+suite. A passing version is registered and called on live once. A failed live call
+ends the run for operator inspection. A successful call is followed by a public GET
+self-check before submission.
+
 ### 2.4 Observation format (what the model sees back)
 Observations are normalised and short:
 ```
@@ -162,6 +169,14 @@ All subagents: depth 1 (they can't start subagents), their own context, a scoped
 ---
 
 ## 5. Spawning subagents
+
+The write CLI enables the first research workflow with `--research-subagents`. It exposes only
+researcher spawns and collection in RESEARCH. Each scope names public resources such as
+`docs:orders,refunds`; a worker can read matching public doc pages and probe those resources
+with GET. Workers submit typed notes from their own evidence or return partial notes on timeout.
+The lead receives those notes only after waiting and still provides its own documentation
+and GET evidence before specifying a tool.
+
 
 **Who decides:** in configs with a Decision LLM, decision D1 (PLAN §11) proposes the spawn and the lead fills in the briefs. In rules configs, the rule controller proposes. The lead may also issue `spawn_subagents` itself in RESEARCH, BUILD or REPAIR. Every spawn is logged with a reason.
 

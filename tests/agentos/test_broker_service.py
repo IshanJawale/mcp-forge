@@ -7,6 +7,7 @@ through the real routes, validation and error envelope.
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 import httpx
 import pytest
@@ -180,3 +181,52 @@ def test_sandbox_workbench_runs_tests_through_remote_brokers():
     report = asyncio.run(flow())
     assert report.tool == TOOL and report.version == SPEC.version and report.static_ok
     assert seen and all(url.startswith("http://") for url in seen)
+
+
+def test_cli_writes_through_the_session_broker_and_saves_a_registry(tmp_path, monkeypatch, capsys):
+    import json
+
+    import agentos.__main__ as cli
+    from agentos.llm import FakeLLM, LLMResult
+    from agentos.registry import Registry
+    from tests.agentos.test_write import OBJECTIVE, PROBE, PublicProbe, build_actions
+
+    app, resets, _ = build(changes={})
+    actions = [
+        *build_actions(),
+        {"type": "register_tool", "tool": "refund_delayed"},
+        {"type": "call_tool", "tool": "refund_delayed", "args": {}},
+        PROBE,
+        {"type": "submit", "summary": "Compensation complete", "self_check": "Checked refund records"},
+    ]
+    live_calls = []
+
+    async def caller(url, spec, args):
+        if "-live-" in url:
+            live_calls.append(url)
+        return ToolCallResult(tool=spec.tool_name, version=spec.version, target="staging",
+                              ok=True, data={"refunded": 2})
+
+    async def lister(url):
+        return [ToolListing(name="refund_delayed", params=[])]
+
+    def workbench(session, staging, live, **options):
+        return SandboxWorkbench(session, staging, live, caller=caller, lister=lister, **options)
+
+    monkeypatch.setenv("AGENTOS_BROKER_URL", "http://broker")
+    monkeypatch.setenv("AGENTOS_SESSION", SESSION)
+    monkeypatch.setattr(cli, "RemoteBroker", lambda url, role="staging": remote(app, role))
+    monkeypatch.setattr(cli, "SandboxWorkbench", workbench)
+    monkeypatch.setattr(cli, "ShopProbe", lambda *_: PublicProbe())
+    monkeypatch.setattr(cli, "LLMClient", lambda *_, **__: FakeLLM(
+        LLMResult(text=json.dumps(action), model="script", completion_tokens=1) for action in actions
+    ))
+    monkeypatch.setattr("sys.argv", ["agentos", "run", "--objective", OBJECTIVE.id,
+                                   "--docs", "fake", "--log-dir", str(tmp_path)])
+    assert cli.main() == 0
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["status"] == "submitted"
+    assert len(live_calls) == 1 and resets
+    path = Path(summary["registry"])
+    assert path.parent == tmp_path
+    assert Registry(path).lifecycle("refund_delayed", "0.1.0") == "REGISTERED"

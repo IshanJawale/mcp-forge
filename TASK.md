@@ -15,8 +15,8 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | Who | Next up | Why it's first |
 |---|---|---|
 | Ishan | I18 medium profile (4B Q3_K_M, primary model), then I12 AppForge | 4B is now the primary model (PLAN §18.4c): it needs its own serving profile, measured `-np 4` for subagents, and recordings before Soham builds on it |
-| Soham | S3–S6: full action union + grammars, agent loop, context manager, guards | the real harness for M1; builds against the fakes |
-| Soham | `check_slot` + `Registry` interfaces (S13, S14) | contract due by week 3 |
+| Soham | S7–S9: prompts, subagent manager and controller | The single-lead write path is wired to the isolated session broker. Live objective acceptance is still pending. |
+| Soham | Control API and dashboard integration (S11–S12, S14) | Connect the replay and Tool Studio to real session artifacts when the APIs are ready. |
 | Both | Decide the open questions on PR #10 (FactorySim) | blocks the demo-app plan |
 
 ---
@@ -77,18 +77,18 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 |---|---|---|---|
 | S1 | Event bus + JSONL sink + event schemas | ✅ | PR #4 |
 | S2 | `LLMClient` + CPU llama.cpp profile | ✅ | PR #4. GPU serving moved to Ishan (I15) |
-| S3 | Action union + per-phase schemas + grammar check | 🟡 | PR #4: `schemas/actions.py` for the read-only phases; build/test/repair actions to do |
-| S4 | Agent loop, phase state machine, dispatch | 🟡 | PR #4: read-only harness (RESEARCH → SELF_CHECK → SUBMIT); full loop to do |
-| S5 | Context manager + observation normalisation | ⏳ | |
-| S6 | Parser, repair prompts, guards, `api_probe` (GET-only) | 🟡 | PR #4: GET-only `ShopProbe`; guards to do |
-| S7 | Lead + `researcher` prompts | 🟡 | read-only prompts exist; tune with I16 recordings (2 of 3 objectives run out of budget) |
-| S8 | Subagent manager | ⏳ | |
-| S9 | Controller: rules + Decision LLM behind a `Decider` interface, decision logging | ⏳ | log the full `ControllerState` (≤ 512 tokens) for I17 (PR #9) |
+| S3 | Action union + per-phase schemas + grammar check | 🟡 | Read-only and single-lead write schemas. The 0.8B smoke tests passed for every write phase. |
+| S4 | Agent loop, phase state machine, dispatch | 🟡 | The isolated CLI supports read-only and write runs, plus opt-in scoped researchers for writes. Live write acceptance is pending. |
+| S5 | Context manager + observation normalisation | 🟡 | Configurable write context sections, priority for verified corrections, normalised probe and test observations |
+| S6 | Parser, repair prompts, guards, `api_probe` (GET-only) | 🟡 | Single-lead guards cover invalid replies, repetition, budgets, frozen repairs and live execution |
+| S7 | Lead + `researcher` prompts | 🟡 | Scoped researcher prompt and typed notes are wired into the write lead. Both research action grammars passed a local 0.8B smoke test. Live tuning is pending. |
+| S8 | Subagent manager | 🟡 | Parallel scoped research, budget accounting, typed result collection, timeout and cancellation are wired. Builder, test writer and debugger integration are pending. |
+| S9 | Controller: rules + Decision LLM behind a `Decider` interface, decision logging | 🟡 | Bounded decision traces, legal phase transitions, repair vs. doc research, and stop checkpoints are wired. D1 can approve a proposed research spawn. Other archetype decisions, model escalation, and experiment config wiring are pending. |
 | S10 | Naive ReAct baseline | ⏳ | |
 | S11 | Control API (FastAPI + SSE, record/replay) | ⏳ | against `FakeEnvManager` |
-| S12 | Frontend (Next.js) | ⏳ | 3 weeks; runs on replayed logs |
-| S13 | Static checks (`check_slot`) | ⏳ | interface due week 3 |
-| S14 | Registry (SQLite) | ⏳ | interface due week 3 |
+| S12 | Frontend (Next.js) | 🟡 | FactorySim M4 fixture replay follows the proposal in `alternative.md`. The Control API and simulator projector feed are pending. |
+| S13 | Static checks (`check_slot`) | ✅ | Source-only AST checks, Ruff and Bandit. The Sandbox Broker checks every bundle before starting Docker. |
+| S14 | Registry (SQLite) | 🟡 | The isolated write CLI records tested revisions, provenance and registration in SQLite. Tool Studio integration is pending. |
 
 ## Shared (weeks 10–12)
 
@@ -108,6 +108,6 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | PR #10: rename to FORGE (decided) + FactorySim demo app (6 open questions in `alternative.md` §11) | ⏳ needs both | Ishan + Soham |
 | `poster/` (FORGE poster sources + renders) not committed | ⏳ commit sources, ignore `poster/out/` | Ishan |
 | Delete the merged `soham/read-only-harness` branch | ⏳ | Soham |
-| PR #9 asks for S9: `Decider` interface + full `ControllerState` logging | ⏳ | Soham |
+| PR #9 asks for S9: `Decider` interface + full `ControllerState` logging | 🟡 Interface and lead decision traces are implemented. Grid capture is pending. | Soham |
 | Primary model is now 4B Q3_K_M: develop against `builder-medium` recordings once I18 lands; subagent limit (3) must match the profile's `-np` | ⏳ tell Soham | Ishan → Soham |
 | PR #25 changed `LLMClient` (OpenAI `response_format` shape, `repeat_penalty`) | ⏳ tell Soham | Ishan → Soham |

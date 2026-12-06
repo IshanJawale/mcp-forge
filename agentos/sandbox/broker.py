@@ -27,6 +27,7 @@ from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from agentos.builder.static_checks import check_slot
 from agentos.builder.template import Checker, check
 from agentos.schemas.tools import SlotName, StaticFinding, ToolSpec
 
@@ -128,7 +129,7 @@ def sandbox_profile(config: BrokerConfig) -> list[str]:
 
 class SandboxBroker:
     def __init__(self, config: BrokerConfig | None = None, *, docker: DockerRunner = docker_cli,
-                 checker: Checker | None = None, reset_staging: Callable[[], Awaitable[object]] | None = None,
+                 checker: Checker = check_slot, reset_staging: Callable[[], Awaitable[object]] | None = None,
                  staging_changes: Callable[[], Awaitable[dict[str, int] | None]] | None = None) -> None:
         self.config = config or BrokerConfig()
         self._docker = docker
@@ -157,7 +158,7 @@ class SandboxBroker:
         spec = bundle.spec
         if not _VERSION.match(spec.version):
             raise BrokerError("bad_version", f"version '{spec.version}' must be MAJOR.MINOR.PATCH")
-        rendered, findings = check(spec, bundle.slots, self._checker)
+        rendered, findings = await asyncio.to_thread(check, spec, bundle.slots, self._checker)
         if findings:
             raise BrokerError("static_check_failed", f"{len(findings)} finding(s); fix them before testing", findings)
 

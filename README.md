@@ -43,8 +43,20 @@ From the repository root, run:
 uv run python -m agentos run --objective shopsim-platinum-maharashtra
 ```
 
-This reads the public ShopSim documentation through the keyword index, probes the public API
+This reads the public ShopSim documentation through the hybrid index, probes the public API
 with GET requests, and checks the result before submitting an integer answer. The CLI prints
 the submission and the path to its JSONL trace under `data/runs/`. The optional
 `AGENTOS_RUN_LLM=1 uv run pytest -m llm` suite grades the answer against a fresh seed-42
 ShopSim instance, including a check for side effects.
+
+## Exercise the write workflow
+
+Run `uv run pytest tests/agentos/test_write.py -m 'not llm'` to exercise `WriteHarness` against
+the shared Workbench contract. The tests use scripted model replies and `FakeWorkbench`. They
+cover a staging failure, a versioned repair with the frozen suite, registration, a simulated
+live call, and a public GET self-check. For an action objective such as
+`shopsim-delay-compensation`, the isolated harness CLI uses the session's remote broker and
+writes a SQLite revision registry beside the JSONL trace in the run directory.
+
+Pass `--research-subagents` in that write session to enable scoped parallel researchers.
+The lead can collect their evidence with `wait_subagents` before specifying the tool.
