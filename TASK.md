@@ -112,3 +112,5 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | PR #9 asks for S9: `Decider` interface + full `ControllerState` logging | 🟡 Interface and lead traces are wired into write runs, including configured grid trials. Multi-model validation is pending. | Soham |
 | Primary model is now 4B Q3_K_M: develop against `builder-medium` recordings once I18 lands; subagent limit (3) must match the profile's `-np` | ⏳ tell Soham | Ishan → Soham |
 | PR #25 changed `LLMClient` (OpenAI `response_format` shape, `repeat_penalty`) | ⏳ tell Soham | Ishan → Soham |
+| `feature/factory-control-centre` is superseded by `ishan/forge-factory` (real sandboxed sessions; `agentos/factory_agent.py` host `exec` removed). Soham's 3232d30 4B SPEC/BUILD fixes are ported there (1b6d4c6). Don't merge that branch; build on `ishan/forge-factory` | ⏳ tell Soham | Ishan → Soham |
+| Shared contracts changed on `ishan/forge-factory`: `env.twin` event type, `AppRequest.scenario`, `WriteCode.content` default `""`, `LLMClient.tuned`, `agentos/apps.py`, `Sessions.ingest` seq renumbering, write-harness next-step hints and tool coercion | ⏳ tell Soham | Ishan → Soham |
