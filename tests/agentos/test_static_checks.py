@@ -54,3 +54,14 @@ def test_tool_body_must_return_at_its_top_level():
     assert check_slot("t", "tool_body", "if args:\n    return {'a': 1}\nraise ToolError('x', 'y')\n") == []
     assert check_slot("t", "tool_body", "items = [1]\nreturn {'n': len(items)}\n") == []
     assert check_slot("t", "helpers", "def f():\n    pass\n") == []  # only tool_body is a function body
+
+
+def test_undefined_names_are_found_across_the_whole_tool():
+    from agentos.builder.template import check
+    from hidden.factorysim.tools import REFERENCE
+
+    ref = next(iter(REFERENCE.values()))
+    slots = {**ref.slots, "auth_logic": "def get_token():\n    resp = 1\n    r.raise_for_status()\n    return resp\n"}
+    _, findings = check(ref.spec, slots, check_slot)
+    assert [(f.rule, f.slot, f.line) for f in findings] == [("undefined_name", "auth_logic", 3)]
+    assert check(ref.spec, ref.slots, check_slot)[1] == []  # the reference tool is clean

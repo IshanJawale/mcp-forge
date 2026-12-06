@@ -71,11 +71,23 @@ def _ast_findings(tree: ast.AST, slot: SlotName, offset: int) -> list[StaticFind
 def _analyze(module: str, args: list[str], source: str) -> Any:
     # Fixed commands and configuration. Generated code is supplied as analyzer input.
     result = subprocess.run(
-        [sys.executable, "-m", module, *args], input=source, capture_output=True, text=True, timeout=10, check=False,
+        [sys.executable, "-m", module, *args], input=source, capture_output=True, text=True, encoding="utf-8",
+        timeout=10, check=False,
     )
     if result.returncode not in (0, 1):
         raise ValueError(f"{module} exited with status {result.returncode}")
     return json.loads(result.stdout)
+
+
+def undefined_names(source: str) -> list[tuple[int, str]]:
+    """Undefined names (ruff F821) in a whole rendered tool, where every slot and template name is in scope.
+    Per-slot checks cannot see this, and at runtime it is only an opaque internal_error."""
+    try:
+        items = _analyze("ruff", ["check", "--isolated", "--no-cache", "--select", "F821", "--output-format", "json",
+                                  "--stdin-filename", "tool.py", "-"], source)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return []
+    return [(item["location"]["row"], item["message"]) for item in items]
 
 
 def _returns_at_top_level(func: ast.FunctionDef) -> bool:

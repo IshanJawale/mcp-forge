@@ -75,6 +75,9 @@ class _ToolRun:
     def missing_slots(self) -> list[SlotName]:
         """Slots still to write in BUILD_ORDER. Only tool_body (the last) is required, so once it passes
         nothing is missing; imports_extra is never asked for."""
+        failing = [n for n in BUILD_ORDER if self.slot_ok.get(n) is False]  # a whole-tool check can flag any slot
+        if failing:
+            return failing
         if self.slot_ok.get("tool_body"):
             return []
         return [n for n in BUILD_ORDER if n != "imports_extra" and not self.slot_ok.get(n)]
@@ -435,8 +438,13 @@ class WriteHarness:
         result = await self._workbench.write_slot(action.tool, action.slot, action.content)
         session.repair_count = self._workbench.state(action.tool).repairs
         tool_run.slots[action.slot] = action.content
-        tool_run.slot_ok[action.slot] = bool(result.ok)
-        tool_run.slot_findings[action.slot] = [f.message for f in result.findings]
+        own = [f for f in result.findings if f.slot in (None, action.slot)]
+        tool_run.slot_ok[action.slot] = not own
+        tool_run.slot_findings[action.slot] = [f.message for f in own]
+        for finding in result.findings:  # e.g. an undefined name in auth_logic, found once tool_body completes the tool
+            if finding.slot and finding.slot != action.slot:
+                tool_run.slot_ok[finding.slot] = False
+                tool_run.slot_findings.setdefault(finding.slot, []).append(finding.message)
         tool_run.changed_since_test = True
         session.repeats.clear()
         event = self._events.emit("tool.code_written", phase=session.phase, payload={

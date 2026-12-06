@@ -216,4 +216,13 @@ def check(spec: ToolSpec, slots: Mapping[str, str], checker: Checker | None = No
             slot = _slot_of(exc.lineno or 0, rendered)
             line = (exc.lineno or 0) - rendered.slot_lines[slot][0] + 1 if slot else exc.lineno
             findings.append(StaticFinding(rule="syntax", slot=slot, line=line, message=f"rendered file: {exc.msg}"))
+        else:
+            if checker is not None and slots.get("tool_body"):  # a complete tool, in the static-check pass
+                from agentos.builder.static_checks import undefined_names
+
+                for row, message in undefined_names(rendered.source):
+                    slot = _slot_of(row, rendered)
+                    line = row - rendered.slot_lines[slot][0] + 1 if slot else row
+                    findings.append(StaticFinding(rule="undefined_name", slot=slot, line=line,
+                                                  message=f"{message} (define it or use the name you assigned)"))
     return rendered, findings
