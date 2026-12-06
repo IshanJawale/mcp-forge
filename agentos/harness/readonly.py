@@ -1,13 +1,13 @@
-"""Read-only lead loop for ShopSim answer objectives (PLAN §9)."""
+"""Read-only lead loop for answer objectives (PLAN §9)."""
 
 from __future__ import annotations
 
 import asyncio
 import json
 from collections import deque
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, TypeAdapter, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, TypeAdapter, ValidationError, create_model, field_validator
 
 from agentos.controller import ObjectiveLevel
 from agentos.events import EventBus
@@ -18,11 +18,27 @@ from agentos.rag.index import Chunk, DocsIndex
 from agentos.schemas.actions import ApiProbe, GiveUp, Phase, StartSelfCheck, Submit
 from agentos.schemas.results import RunOutcome
 
-_ANSWER_SCHEMAS = [
-    ({"type": "integer"}, TypeAdapter(int)),
-    ({"type": "string"}, TypeAdapter(str)),
-    ({"type": "array", "items": {"type": "string"}}, TypeAdapter(list[str])),
-]
+_SCALARS: dict[str, type] = {"integer": int, "number": float, "string": str, "boolean": bool}
+
+
+def _answer_type(schema: dict) -> Any:
+    """The Python type for a small JSON-schema subset: scalars, arrays of a type, and objects of typed fields."""
+    kind = schema.get("type")
+    if kind in _SCALARS:
+        return _SCALARS[kind]
+    if kind == "array" and isinstance(schema.get("items"), dict):
+        return list[_answer_type(schema["items"])]  # type: ignore[misc]
+    if kind == "object" and isinstance(schema.get("properties"), dict) and schema["properties"]:
+        required = set(schema.get("required", []))
+        fields: dict[str, Any] = {
+            name: (_answer_type(sub), ...) if name in required else (_answer_type(sub) | None, None)
+            for name, sub in schema["properties"].items()}
+        return create_model("Answer", __config__=ConfigDict(extra="forbid"), **fields)
+    raise ValueError("Expected an answer schema made of integer, number, string, boolean, array or object types")
+
+
+def answer_adapter(schema: dict) -> TypeAdapter:
+    return TypeAdapter(_answer_type(schema))
 
 
 class AnswerObjective(BaseModel):
@@ -35,12 +51,11 @@ class AnswerObjective(BaseModel):
     @field_validator("answer_schema")
     @classmethod
     def supported_answer(cls, value: dict) -> dict:
-        if all(schema != value for schema, _ in _ANSWER_SCHEMAS):
-            raise ValueError("Expected an integer, string, or string-array answer schema")
+        answer_adapter(value)
         return value
 
     def validate_answer(self, answer: str) -> str:
-        adapter = next(adapter for schema, adapter in _ANSWER_SCHEMAS if schema == self.answer_schema)
+        adapter = answer_adapter(self.answer_schema)
         return adapter.dump_json(adapter.validate_json(answer, strict=True)).decode()
 
 

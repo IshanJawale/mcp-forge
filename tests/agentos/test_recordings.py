@@ -29,7 +29,10 @@ from simapp.state import SimState
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "tests" / "fixtures" / "llm" / "manifest.json"
-ENTRIES = json.loads(MANIFEST.read_text(encoding="utf-8")) if MANIFEST.exists() else []
+ALL_ENTRIES = json.loads(MANIFEST.read_text(encoding="utf-8")) if MANIFEST.exists() else []
+# ShopSim read-only recordings replay through the harness; FactorySim ones are whole Control API sessions.
+ENTRIES = [e for e in ALL_ENTRIES if e["objective"].startswith("shopsim-")]
+SESSIONS = [e for e in ALL_ENTRIES if e["objective"].startswith("factorysim-")]
 
 
 def test_recorded_replies_skip_errors_and_filter_by_agent(tmp_path):
@@ -67,3 +70,18 @@ def test_recorded_run_replays_to_the_same_outcome(entry):
     assert (outcome.status, answer) == (entry["status"], entry["answer"])
     assert verify(entry["objective"], before, after, answer).success == entry["verifier_success"]
     assert before == after  # read-only runs never write
+
+
+@pytest.mark.parametrize("entry", SESSIONS, ids=[f"{e['model']}:{e['objective']}" for e in SESSIONS])
+def test_session_recording_matches_its_manifest_entry(entry):
+    """A recorded Control API session (experiments.record_session): valid events, one terminal event,
+    the verifier verdict the manifest claims, and twin snapshots for the replayed plant."""
+    from agentos.events import Event
+
+    events = [Event.model_validate_json(line) for line in (ROOT / entry["log"]).read_text(encoding="utf-8").splitlines()]
+    assert [e.seq for e in events] == list(range(1, len(events) + 1))
+    assert sum(e.type in {"run.submitted", "run.gave_up"} for e in events) == 1
+    verdicts = [e for e in events if e.type == "verifier.result"]
+    assert len(verdicts) == 1 and verdicts[0].payload["success"] == entry["verifier_success"]
+    assert any(e.type == "env.twin" for e in events)
+    assert sum(e.type == "llm.call" for e in events) == entry["llm_calls"]
