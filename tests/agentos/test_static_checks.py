@@ -11,14 +11,14 @@ from hidden.shopsim.tools import KNOWN_GOOD
 
 def test_checker_reports_slot_relative_lines_and_ignores_source_suppressions():
     source = """import pathlib
-if len([]) == None:  # noqa: E711
+if len([]) is 0:  # noqa: F632
     return {}
 return {"answer": eval("42")}  # nosec
 """
     findings = check_slot("count_customers", "tool_body", source)
     by_rule = {finding.rule: finding for finding in findings}
     assert by_rule["import_not_allowed"].line == 1
-    assert by_rule["ruff:E711"].line == 2
+    assert by_rule["ruff:F632"].line == 2
     assert by_rule["banned_call"].line == 4
     assert by_rule["bandit:B307"].line == 4
     assert {finding.slot for finding in findings} == {"tool_body"}
@@ -70,3 +70,8 @@ def test_undefined_names_are_found_across_the_whole_tool():
 def test_an_unused_local_is_not_a_finding():
     code = "def get_token():\n    resp = client.post('/x')\n    data = resp.json()\n    return API_KEY\n"
     assert check_slot("t", "auth_logic", code) == []
+
+
+def test_style_rules_are_not_findings():
+    code = 'path = f"/machines"\nif path == None:\n    pass\nfn = lambda: 1\nreturn {"path": path}\n'
+    assert check_slot("t", "tool_body", code) == []

@@ -120,11 +120,13 @@ def check_slot(tool: str, slot: SlotName, code: str) -> list[StaticFinding]:
             "tool_body never returns: it is the body of the tool function, so end it with `return {...}` "
             "at its top level (do not define a function named tool_body inside it)")))
     try:
-        # Imports and names can be used across slots and supplied by the template; an unused local
-        # (F841) is style, not a bug, and failing on it sent the 4B round in circles.
+        # Only rules that mean the code is broken: syntax (E9), invalid comparisons (F63), misplaced
+        # statements (F7), undefined-name variants (F82; plain F821 is checked on the whole tool, since
+        # names cross slots), broken %-/.format strings (F50, F52). Style rules (unused locals, f-strings
+        # without placeholders, `== None`, ...) are not findings: failing on them sent the 4B in circles.
         ruff = _analyze("ruff", [
-            "check", "--isolated", "--no-cache", "--ignore-noqa", "--select", "E4,E7,E9,F",
-            "--ignore", "F401,F821,F841", "--output-format", "json", "--stdin-filename", "slot.py", "-",
+            "check", "--isolated", "--no-cache", "--ignore-noqa", "--select", "E9,F63,F7,F82,F50,F52",
+            "--ignore", "F821", "--output-format", "json", "--stdin-filename", "slot.py", "-",
         ], source)
         findings.extend(StaticFinding(
             rule=f"ruff:{item['code']}", slot=slot, line=max(1, item["location"]["row"] - offset),
