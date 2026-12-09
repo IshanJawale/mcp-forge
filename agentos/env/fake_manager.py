@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from typing import Literal
 
+import httpx
+
 from agentos.env.manager import (
     MARKABLE,
     AgentRequest,
@@ -21,6 +23,7 @@ from agentos.env.manager import (
     EnvState,
     EnvStatus,
 )
+from agentos.env.simenv import SimEnv
 
 _FAILABLE_STEPS = ("launch_app", "launch_agent")
 
@@ -35,6 +38,7 @@ class FakeEnvManager:
         self._counter = 0
         self._order: list[str] = []
         self._envs: dict[str, EnvStatus] = {}
+        self._simenvs: dict[tuple[str, str], SimEnv] = {}
 
     # ---- helpers -------------------------------------------------------------------------------
 
@@ -117,6 +121,24 @@ class FakeEnvManager:
             raise EnvError("bad_version", f"unknown app version {version!r}")
         st.app.version = version
         return st.model_copy(deep=True)
+
+    def simenv(self, env_id: str, role: Literal["live", "staging"]) -> SimEnv:
+        """A control-plane SimEnv over an in-process FactorySim (FactorySim environments only)."""
+        st = self._live(env_id)
+        if st.app.app != "factorysim":
+            raise EnvError("not_ready", f"no {role} SimEnv (the fake manager simulates FactorySim only)")
+        if (env_id, role) not in self._simenvs:
+            from factorysim.admin import create_admin_app
+            from factorysim.config import FactoryConfig
+            from factorysim.server import create_app
+            from factorysim.state import FactoryState
+
+            state = FactoryState(FactoryConfig(seed=st.app.seed, role=role, scenario=st.app.scenario))
+            self._simenvs[(env_id, role)] = SimEnv(
+                "http://app", "http://admin", "fake-token",
+                public_transport=httpx.ASGITransport(create_app(state)),
+                admin_transport=httpx.ASGITransport(create_admin_app(state, "fake-token")))
+        return self._simenvs[(env_id, role)]
 
     def mark(self, env_id: str, state: EnvState) -> EnvStatus:
         st = self._live(env_id)

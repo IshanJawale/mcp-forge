@@ -14,7 +14,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 CONFIG_DIR = Path(__file__).resolve().parents[1] / "config" / "experiments"
-Size = Literal["small", "large"]
+Size = Literal["small", "medium", "large"]
 
 
 class HarnessConfig(BaseModel):

@@ -1,6 +1,7 @@
-import FactoryReplay from "./replay";
-import { snapshots } from "./factory-data";
+import { forgeFonts } from "./fonts";
+import LandingPage from "./landing/landing-page";
 
+/** `/` is the FORGE landing page; Mission Control itself lives at `/mission`. */
 export default function Page() {
-  return <FactoryReplay frames={snapshots} />;
+  return <LandingPage fontClass={forgeFonts} />;
 }

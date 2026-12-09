@@ -14,9 +14,9 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 
 | Who | Next up | Why it's first |
 |---|---|---|
-| Ishan | I18 medium profile (4B Q3_K_M, primary model), then I12 AppForge | 4B is now the primary model (PLAN §18.4c): it needs its own serving profile, measured `-np 4` for subagents, and recordings before Soham builds on it |
-| Soham | S7–S9: prompts, subagent manager and controller | The single-lead write path is wired to the isolated session broker. Live objective acceptance is still pending. |
-| Soham | Control API and dashboard integration (S11–S12, S14) | Connect the replay and Tool Studio to real session artifacts when the APIs are ready. |
+| Ishan | I19: finish FactorySim as the real demo (Control Centre on real sessions, live 4B run + recording), then I18 medium profile (PLAN §17.6) | FactorySim is the main demo; app server, app-aware harness and the I10 builder are in |
+| Ishan | then I12 AppForge | |
+| Soham | Run live acceptance and tune the prompts (S3–S9), on ShopSim and FactorySim objectives | All four worker roles and controller paths are wired. New for you: the builder subagent and an empty `write_code` now write slots in plain code (`agentos/subagents/builder.py`), `LLMClient.tuned`, `WriteCode.content` defaults to "", `AppRequest.scenario`, `agentos/apps.py` |
 | Both | Decide the open questions on PR #10 (FactorySim) | blocks the demo-app plan |
 
 ---
@@ -69,6 +69,7 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | I15 | GPU model serving (CUDA llama.cpp, small/large profiles, 9B checkpoint) | ✅ | PR #8, #12. Small 257 tok/s, 3.1 GB; large 58 tok/s, 5.7 GB. VM crash fixed with `--load-mode none` (PLAN §15.1) |
 | I16 | Live runs + recordings for both tracks | 🟡 | PR #8, #12. Recorder + replay ✅; 0.8B and 9B recordings ✅ (each: 1 pass, 2 budget-exhausted; 9B replies bit-identical across sessions). Ongoing: milestone live checks |
 | I17 | 💡 Laya decision model: dataset, fine-tune, evaluate | ⏳ | PLAN §11.4; weeks 7–9; needs S9 decision logging |
+| I19 | FactorySim as the real demo app (PLAN §17.6) | 🟡 | Done: standalone `factorysim serve` (ShopSim contract, 16-page docs, 5 objectives with fault scenarios, hidden verifier + reference recoveries, Docker), app-aware harness/Env Manager/broker/control plane (`agentos/apps.py`), Control Centre on real sandboxed sessions (scripted `factory_agent.py` with host `exec` removed), I10 slot-by-slot builder in the write harness, 4B medium profile (`gpu-medium.env`, `builder-medium`, N-M…FSD-M). Reference recoveries pass end to end in Docker. **Live 4B (FSD-M) recordings** (`tests/fixtures/llm/builder-medium/`, `experiments.record_session`, 40k tokens / 80 steps): answers ✅ `sensor-batches-completed` (33 s), `offline-machine` (30 s), `throughput-gap` (28 s); recoveries ❌ `recover-m5-jam` (468 s, step budget in REPAIR), `recover-m2-overheat` (624 s, wall-time budget in REPAIR): both now research, spec, build every slot, save tests, run them in the sandbox on staging, fail, repair once (v0.1.1) and fail again (verifier partial 0.71). Fixed along the way: lead prompt names actions, rejections list allowed actions, tool actions act on the run's one tool, object/number answer schemas, failing lead code redrafted as plain code, passed slots kept in BUILD, redrafts see their findings, cut-off replies named, state-based next-step hints, Soham's 3232d30 parsing/context fixes ported. **2026-12-06 later:** wrapped `def tool_body` closed with a return; whole-tool checks for undefined names (F821) and redefinitions (F811) attributed to their slot; slots fail only on rules that mean broken code; `code_rules.md` in every builder prompt (API-key auth, use assigned names, no invented endpoints); recorder `--time-s`. M2 compared on 4B, 9B (laptop) and Qwen3-Coder-30B (HPC via Ollama): all fail (9B best: REPAIR 3/8, killed by a redefined `get_token`; 30B never left RESEARCH). The real Control Centre demo failed in RESEARCH on the 12k-token harness default. Fixed: Control API default budgets (120 steps / 60k tokens / 25 min), guided research with scoped question subagents (PLAN §10.4), bounded lead research. **Recorded (2026-12-06, demo playbook, FSD-M 4B):** `recover-m2-overheat` (196 s) and `recover-m5-jam` (230 s), both verifier 1.0: v0.1.0 8/10 → v0.1.1 4/10 → v0.1.2 10/10, live RECOVERED. Marked `playbook: true` in the manifest (scripted demo, not a result; the harness substituted the spec, the plumbing slots and the final tool_body, see PLAN §10.6). **Open:** a passing 4B recovery without the playbook. M5 re-recorded (198 s, verifier 1.0) after its report stated the diversion direction wrong: the tool's live result now carries the `route` it set, and the playbook has the report copy it |
 | I18 | Primary model: medium profile (Qwen3.5 4B Q3_K_M) for the lead + subagents | ⏳ | Decided 2026-12-06 (PLAN §18.4c). Measure `-np 4` for 0.8B / 4B / 9B; `gpu-medium.env` + `builder-medium`; drop the temporary `quant-*` / `ollama-coder30b-*` entries; prompt eval under 4 concurrent slots; N-M / FSD-M configs; 4B recordings for Soham |
 
 ## Soham: agent brain and demo surface
@@ -82,13 +83,13 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 | S5 | Context manager + observation normalisation | 🟡 | Configurable write context sections, priority for verified corrections, normalised probe and test observations |
 | S6 | Parser, repair prompts, guards, `api_probe` (GET-only) | 🟡 | Single-lead guards cover invalid replies, repetition, budgets, frozen repairs and live execution |
 | S7 | Lead + `researcher` prompts | 🟡 | Scoped researcher prompt and typed notes are wired into the write lead. Both research action grammars passed a local 0.8B smoke test. Live tuning is pending. |
-| S8 | Subagent manager | 🟡 | Parallel scoped research, budget accounting, typed result collection, timeout and cancellation are wired. Builder, test writer and debugger integration are pending. |
-| S9 | Controller: rules + Decision LLM behind a `Decider` interface, decision logging | 🟡 | Bounded decision traces, legal phase transitions, repair vs. doc research, and stop checkpoints are wired. D1 can approve a proposed research spawn. Other archetype decisions, model escalation, and experiment config wiring are pending. |
-| S10 | Naive ReAct baseline | ⏳ | |
-| S11 | Control API (FastAPI + SSE, record/replay) | ⏳ | against `FakeEnvManager` |
-| S12 | Frontend (Next.js) | 🟡 | FactorySim M4 fixture replay follows the proposal in `alternative.md`. The Control API and simulator projector feed are pending. |
+| S8 | Subagent manager | ✅ | Researcher, builder, test writer and debugger dispatch, disjoint scopes, shared budgets, explicit collection and timeouts are wired. |
+| S9 | Controller: rules + Decision LLM behind a `Decider` interface, decision logging | 🟡 | Bounded decision traces, legal phase transitions, repair vs. doc research, and stop checkpoints are wired. Research and build D1, D2–D4, opt-in D5 and grid profile wiring are implemented. Multi-model live evaluation is pending. |
+| S10 | Naive ReAct baseline | ✅ | Plain-text action parsing, public docs, shared budgets and isolated staging/live execution. Model-written modules use the shared broker envelope. |
+| S11 | Control API (FastAPI + SSE, record/replay) | ✅ | Launch, logs, execution, resumable events, replay, gated verdicts, registry history and experiment summaries. AppForge generation awaits I12. |
+| S12 | Frontend (Next.js) | ✅ | ShopSim launcher, SSE trace, verdict, Tool Studio, results, and live `FORGE \| Factory Control Centre` (`factorysim/` 2.5D digital twin, SSE streams, RAG/MCP tool generation) are connected. Static fixture replay preserved at `/replay`. |
 | S13 | Static checks (`check_slot`) | ✅ | Source-only AST checks, Ruff and Bandit. The Sandbox Broker checks every bundle before starting Docker. |
-| S14 | Registry (SQLite) | 🟡 | The isolated write CLI records tested revisions, provenance and registration in SQLite. Tool Studio integration is pending. |
+| S14 | Registry (SQLite) | ✅ | The isolated write CLI saves tested revisions. The Env Manager exports the database and Tool Studio can inspect and diff its versions. |
 
 ## Shared (weeks 10–12)
 
@@ -107,7 +108,11 @@ Statuses: ✅ done · 🟡 in progress / partial · ⏳ to do · ⛔ blocked (sa
 |---|---|---|
 | PR #10: rename to FORGE (decided) + FactorySim demo app (6 open questions in `alternative.md` §11) | ⏳ needs both | Ishan + Soham |
 | `poster/` (FORGE poster sources + renders) not committed | ⏳ commit sources, ignore `poster/out/` | Ishan |
-| Delete the merged `soham/read-only-harness` branch | ⏳ | Soham |
-| PR #9 asks for S9: `Decider` interface + full `ControllerState` logging | 🟡 Interface and lead decision traces are implemented. Grid capture is pending. | Soham |
+| Delete the merged `soham/read-only-harness` branch | ✅ | Soham |
+| PR #9 asks for S9: `Decider` interface + full `ControllerState` logging | 🟡 Interface and lead traces are wired into write runs, including configured grid trials. Multi-model validation is pending. | Soham |
 | Primary model is now 4B Q3_K_M: develop against `builder-medium` recordings once I18 lands; subagent limit (3) must match the profile's `-np` | ⏳ tell Soham | Ishan → Soham |
 | PR #25 changed `LLMClient` (OpenAI `response_format` shape, `repeat_penalty`) | ⏳ tell Soham | Ishan → Soham |
+| `feature/factory-control-centre` is superseded by `ishan/forge-factory` (real sandboxed sessions; `agentos/factory_agent.py` host `exec` removed). Soham's 3232d30 4B SPEC/BUILD fixes are ported there (1b6d4c6). Don't merge that branch; build on `ishan/forge-factory` | ⏳ tell Soham | Ishan → Soham |
+| Harness change in Soham's area: hard progress rules (stall watchdog, PLAN §10.5: after 3 steps without progress the harness takes the phase's next step; slot kept after 3 writes; tests from spec examples; write runs no longer end on 3 invalid replies) and opt-in demo playbooks (PLAN §10.6, `agentos/harness/playbook.py`, `--playbook`, `AgentRequest.playbook`, `WorkInput.guides`, `LeadSession.rejections`); `WriteHarness` action handling moved into `_apply` | ⏳ tell Soham | Ishan → Soham |
+| Harness change in Soham's area: guided research (`agentos/harness/guided.py`, PLAN §10.4) runs RESEARCH as fixed scoped researcher subagents when subagents are on; lead RESEARCH capped (15 steps / 4 notes, near-duplicate notes rejected); `AppProfile.probe_path`; `WriteHarness(research_probe_path=...)`; Control API default agent budgets | ⏳ tell Soham | Ishan → Soham |
+| Shared contracts changed on `ishan/forge-factory`: `env.twin` event type, `AppRequest.scenario`, `WriteCode.content` default `""`, `LLMClient.tuned`, `agentos/apps.py`, `Sessions.ingest` seq renumbering, write-harness next-step hints and tool coercion | ⏳ tell Soham | Ishan → Soham |

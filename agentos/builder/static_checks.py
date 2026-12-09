@@ -71,11 +71,38 @@ def _ast_findings(tree: ast.AST, slot: SlotName, offset: int) -> list[StaticFind
 def _analyze(module: str, args: list[str], source: str) -> Any:
     # Fixed commands and configuration. Generated code is supplied as analyzer input.
     result = subprocess.run(
-        [sys.executable, "-m", module, *args], input=source, capture_output=True, text=True, timeout=10, check=False,
+        [sys.executable, "-m", module, *args], input=source, capture_output=True, text=True, encoding="utf-8",
+        timeout=10, check=False,
     )
     if result.returncode not in (0, 1):
         raise ValueError(f"{module} exited with status {result.returncode}")
     return json.loads(result.stdout)
+
+
+def cross_slot_findings(source: str) -> list[tuple[int, str, str]]:
+    """(row, ruff code, message) for undefined names (F821) and redefinitions (F811) in a whole rendered tool,
+    where every slot and template name is in scope. Per-slot checks cannot see these: an undefined name is
+    only an opaque internal_error at runtime, and a slot that defines get_token() again (say with a mock
+    token) silently replaces the correct one from auth_logic."""
+    try:
+        items = _analyze("ruff", ["check", "--isolated", "--no-cache", "--select", "F821,F811", "--output-format",
+                                  "json", "--stdin-filename", "tool.py", "-"], source)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return []
+    return [(item["location"]["row"], item["code"], item["message"]) for item in items]
+
+
+def _returns_at_top_level(func: ast.FunctionDef) -> bool:
+    """True when the function body itself (not a nested def, lambda or class) has a return or raise."""
+    stack: list[ast.AST] = list(func.body)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.Return, ast.Raise)):
+            return True
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            continue
+        stack.extend(ast.iter_child_nodes(node))
+    return False
 
 
 def check_slot(tool: str, slot: SlotName, code: str) -> list[StaticFinding]:
@@ -90,11 +117,18 @@ def check_slot(tool: str, slot: SlotName, code: str) -> list[StaticFinding]:
         return [StaticFinding(rule="syntax", slot=slot, line=max(1, (exc.lineno or 1) - offset), message=exc.msg)]
 
     findings = _ast_findings(tree, slot, offset)
+    if offset and not _returns_at_top_level(tree.body[0]):  # type: ignore[arg-type]
+        findings.append(StaticFinding(rule="no_return", slot=slot, line=1, message=(
+            "tool_body never returns: it is the body of the tool function, so end it with `return {...}` "
+            "at its top level (do not define a function named tool_body inside it)")))
     try:
-        # Imports and names can be used across slots and supplied by the template.
+        # Only rules that mean the code is broken: syntax (E9), invalid comparisons (F63), misplaced
+        # statements (F7), undefined-name variants (F82; plain F821 is checked on the whole tool, since
+        # names cross slots), broken %-/.format strings (F50, F52). Style rules (unused locals, f-strings
+        # without placeholders, `== None`, ...) are not findings: failing on them sent the 4B in circles.
         ruff = _analyze("ruff", [
-            "check", "--isolated", "--no-cache", "--ignore-noqa", "--select", "E4,E7,E9,F",
-            "--ignore", "F401,F821", "--output-format", "json", "--stdin-filename", "slot.py", "-",
+            "check", "--isolated", "--no-cache", "--ignore-noqa", "--select", "E9,F63,F7,F82,F50,F52",
+            "--ignore", "F821", "--output-format", "json", "--stdin-filename", "slot.py", "-",
         ], source)
         findings.extend(StaticFinding(
             rule=f"ruff:{item['code']}", slot=slot, line=max(1, item["location"]["row"] - offset),

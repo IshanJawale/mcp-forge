@@ -1,6 +1,6 @@
 # Harness configurations (PLAN §18.1). Shared: either person may change; tell the other.
 # `model` is a key of config/models.yaml. `size` decides scheduling: only one builder model is
-# loaded on the GPU at a time (config/gpu-small.env or gpu-large.env), so a grid runs one size per batch.
+# loaded on the GPU at a time (config/gpu-small|medium|large.env), so a grid runs one size per batch.
 configs:
   N-S:   {model: builder-small, size: small, harness: naive, subagents: false, controller: none}
   N-L:   {model: builder-large, size: large, harness: naive, subagents: false, controller: none}
@@ -10,3 +10,8 @@ configs:
   FS-L:  {model: builder-large, size: large, harness: full,  subagents: true,  controller: rules}
   FSD-S: {model: builder-small, size: small, harness: full,  subagents: true,  controller: llm}
   FSD-L: {model: builder-large, size: large, harness: full,  subagents: true,  controller: llm}
+  # Medium = the primary model, Qwen3.5-4B Q3_K_M (PLAN §18.4c; config/gpu-medium.env)
+  N-M:   {model: builder-medium, size: medium, harness: naive, subagents: false, controller: none}
+  F-M:   {model: builder-medium, size: medium, harness: full,  subagents: false, controller: rules}
+  FS-M:  {model: builder-medium, size: medium, harness: full,  subagents: true,  controller: rules}
+  FSD-M: {model: builder-medium, size: medium, harness: full,  subagents: true,  controller: llm}

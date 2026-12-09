@@ -58,8 +58,11 @@ class ToolRevision(BaseModel):
 class Registry:
     """Store tested revisions and mark passing ones as registered."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, readonly: bool = False) -> None:
         self.path = path
+        self._readonly = readonly
+        if readonly:
+            return
         path.parent.mkdir(parents=True, exist_ok=True)
         with closing(self._connect()) as db, db:
             db.execute("""
@@ -73,6 +76,8 @@ class Registry:
             """)
 
     def _connect(self) -> sqlite3.Connection:
+        if self._readonly:
+            return sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True)
         return sqlite3.connect(self.path)
 
     def save(self, revision: ToolRevision) -> None:
@@ -114,6 +119,10 @@ class Registry:
         with closing(self._connect()) as db, db:
             db.execute("UPDATE tool_revisions SET registered = 1 WHERE tool = ? AND version = ?", (tool, version))
         return RegisteredTool(tool=tool, version=version, server_name=revision.spec.server_name)
+
+    def tools(self) -> list[str]:
+        with closing(self._connect()) as db:
+            return [row[0] for row in db.execute("SELECT DISTINCT tool FROM tool_revisions ORDER BY tool")]
 
     def versions(self, tool: str) -> list[str]:
         with closing(self._connect()) as db:

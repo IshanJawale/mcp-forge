@@ -9,23 +9,27 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from agentos.apps import find_objective
 from agentos.env.docker_manager import DockerEnvManager
 from agentos.env.manager import AgentRequest, AppRequest
 from experiments.grid import HarnessConfig, Trial, TrialResult
 
 
 def _hidden_verify(objective_id: str, before: Any, after: Any, answer: Any = None) -> Any:
-    from hidden.shopsim.objectives import verify  # experiments may import hidden; agentos never does
-
+    """The deterministic hidden verifier of the objective's app (experiments may import hidden; agentos never)."""
+    app, _ = find_objective(objective_id)
+    if app == "factorysim":
+        from hidden.factorysim.objectives import verify
+    else:
+        from hidden.shopsim.objectives import verify
     return verify(objective_id, before, after, answer)
 
 
 class DockerExecutor:
     """Runs one trial in a fresh app + agent environment and verifies it with the hidden verifier.
 
-    Note: the CLI harness currently ignores `config.harness/subagents/controller`; only `config.model`
-    is wired, until the full harness lands (S3-S9). Results are recorded with `error=None` and the config
-    name stays in the trial, so later reruns remain comparable.
+    Each trial selects the CLI harness and enables the configured write controller and researchers.
+    Read-only tasks retain the same public answer workflow.
 
     Events: the manager copies the run log to `<manager results_dir>/<env_id>/<objective>.jsonl`; it is then
     moved to `results_dir/events/<trial_id>/` (the manager's directory is not mutated, so concurrent small
@@ -43,7 +47,9 @@ class DockerExecutor:
         res = TrialResult(trial=trial, status="ERROR")
         mgr, env, step = self._mgr, None, "launch_app"
         try:
-            st = await mgr.launch_app(AppRequest(seed=trial.seed, version=trial.app_version))
+            app, entry = find_objective(trial.objective)
+            st = await mgr.launch_app(AppRequest(app=app, seed=trial.seed, version=trial.app_version,
+                                                 scenario=entry.get("scenario", [])))
             env = st.env_id
             if st.state == "ERROR":
                 raise RuntimeError(st.error or "launch failed")
@@ -55,7 +61,10 @@ class DockerExecutor:
             step = "snapshot_before"
             before = await mgr.simenv(env, "live").snapshot()
             step = "run_objective"
-            run = await mgr.run_objective(env, trial.objective, model=config.model)
+            is_write = entry["kind"] == "action"
+            run = await mgr.run_objective(env, trial.objective, model=config.model, mode=config.harness,
+                                          decision_model=is_write and config.controller == "llm",
+                                          research_subagents=is_write and config.subagents)
             res.run_status, res.answer = run.status, run.answer
             if run.events_path:
                 dest = self._results_dir / "events" / trial.trial_id / Path(run.events_path).name
@@ -65,6 +74,8 @@ class DockerExecutor:
             if run.error:
                 raise RuntimeError(run.error)
             step = "verify"
+            if settle := int(entry.get("settle_ticks", 0)):  # FactorySim: let the plant react before judging
+                await mgr.simenv(env, "live").tick(settle)
             after = await mgr.simenv(env, "live").snapshot()
             v = self._verify(trial.objective, before, after, run.answer)
             res.verifier, res.partial_score = v.model_dump(), v.score

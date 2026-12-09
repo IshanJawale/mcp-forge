@@ -1,0 +1,20 @@
+<!doctype html><meta charset="utf-8"><title>FORGE demo</title>
+<style>
+html,body{margin:0;height:100%;background:#05070a;overflow:hidden;font-family:Inter,Segoe UI,system-ui,sans-serif}
+.wrap{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:34px 1fr;height:100vh;gap:0}
+.lab{display:flex;align-items:center;gap:10px;padding:0 16px;font:600 12px/1 ui-monospace,Consolas,monospace;letter-spacing:.14em;text-transform:uppercase;color:#cfd6dc;background:#0b0f13;border-bottom:1px solid #1d252c}
+.lab i{width:8px;height:8px;border-radius:50%;background:#f2a93b;display:inline-block}
+.lab.r i{background:#2bb8ff}
+.lab span{color:#7b8994;font-weight:500}
+iframe{border:0;width:100%;height:100%;background:#0b0f13;display:block}
+.sep{border-left:1px solid #1d252c}
+#cur{position:fixed;left:0;top:0;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:rgba(242,169,59,.9);box-shadow:0 0 0 2px rgba(0,0,0,.55),0 0 14px rgba(242,169,59,.8);pointer-events:none;z-index:9;transition:transform .08s linear}
+#cur.down{transform:scale(.7);background:rgba(255,255,255,.95)}
+</style>
+<div class="wrap">
+ <div class="lab"><i></i>Agent <span>FORGE Mission Control · every decision</span></div>
+ <div class="lab r sep"><i></i>Plant <span>FactorySim Plant Operations · the issue</span></div>
+ <iframe id="agent" src="http://localhost:3100/mission" allow="clipboard-write"></iframe>
+ <iframe id="plant" class="sep" src="http://localhost:3200/plant"></iframe>
+</div>
+<div id="cur"></div>

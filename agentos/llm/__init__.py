@@ -131,6 +131,14 @@ class LLMClient:
         self._agent_id = agent_id
         self._transport = transport
 
+    def tuned(self, *, max_tokens: int | None = None, repeat_penalty: float | None = None) -> LLMClient:
+        """The same endpoint and agent with per-call overrides (the builder's slot budgets, PLAN §13.3)."""
+        update = {k: v for k, v in (("max_tokens", max_tokens), ("repeat_penalty", repeat_penalty)) if v is not None}
+        clone = object.__new__(LLMClient)
+        clone._settings = self._settings.model_copy(update=update)
+        clone._events, clone._agent_id, clone._transport = self._events, self._agent_id, self._transport
+        return clone
+
     async def complete(
         self,
         messages: Sequence[Message],

@@ -29,10 +29,13 @@ COPY agentos ./agentos
 COPY templates ./templates
 COPY config ./config
 COPY simapp ./simapp
+# FactorySim: only what the agent may read (docs = RAG corpus, public objectives); never the engine or hidden/
+COPY factorysim/docs ./factorysim/docs
+COPY factorysim/objectives ./factorysim/objectives
 
 # Offline retrieval: fetch bge-small into FASTEMBED_CACHE_PATH and prebuild the vector cache at
 # /app/data/cache/embeddings (HybridDocs.CACHE_DIR is relative to the code root).
-RUN python -c "from agentos.rag import HybridDocs; print(len(HybridDocs().search('refund policy')))" \
+RUN python -c "from agentos.rag import HybridDocs; print(len(HybridDocs().search('refund policy')), len(HybridDocs('factorysim').search('throttle')))" \
  && useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin agent \
  && chmod -R a+rX /opt/fastembed /app && mkdir -p /work && chown 10001:10001 /work \
  && find /app /opt/fastembed -name __pycache__ -prune -exec rm -rf {} +

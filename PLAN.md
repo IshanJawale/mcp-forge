@@ -411,6 +411,19 @@ The decision is made by the model or the controller, and logged with a rationale
 - **Multi-tool objectives:** independent tools (e.g. `fetch_delayed_orders` and `create_refunds`) are built in parallel.
 - **Don't start subagents** for L1 objectives or when the budget is under 30%. Measuring unnecessary starts is part of RQ3.
 
+### 10.4 Guided research (write runs with subagents)
+Small lead models do not research well on their own: in the FactorySim runs (TASK I19) the 4B rewrote one note 26 times and never chose `start_spec`, and the 30B searched the docs 116 times. With subagents on (FS-*/FSD-*), the harness therefore runs RESEARCH itself (`agentos/harness/guided.py`):
+- One public GET on the app's `probe_path` (`agentos/apps.py`) confirms the API.
+- Fixed questions derived from the objective (endpoints for the change, auth, rules/limits, write request shape). For each, the harness retrieves the docs (no model) and starts one researcher subagent that sees only that question and its chunks, and returns one short cited note (prompt `subagents/prompts/research_question.md`, 256-token cap).
+- The notes go to the lead's memory, the top chunk per question to its knowledge, and the run moves to SPEC with no lead decision. If no question is answered, the lead researches as before.
+- Lead-driven RESEARCH is bounded: near-duplicate notes are rejected, and after 15 steps or 4 notes the harness moves to SPEC (after its own GET if none succeeded).
+
+### 10.5 Hard progress rules (every write run)
+A write run never stops on a stuck lead. After 3 lead steps without progress (same phase, tool version, saved slots and tests, failed attempts, workers), the harness takes the phase's next step itself and logs a `decision.made` with `decision_id: STALL`. RESEARCH moves on to SPEC; BUILD drafts the next missing slot, keeps a slot as it is after 3 writes (the staging tests then decide), saves tests from the spec's examples when none were saved and starts the tests; TEST runs them; REPAIR drafts `tool_body` from the failure and re-runs the tests; REGISTER registers; EXECUTE calls the tool with the first example's args; SELF_CHECK probes the app's `probe_path`; SUBMIT reports what was observed. Invalid replies no longer end a write run after 3 in a row: the watchdog takes over. Budgets (steps, tokens, repairs, wall time) still end it. SPEC is the one phase the harness cannot do for the lead, except through a demo playbook.
+
+### 10.6 Demo playbooks (opt-in, never for results)
+`agentos/harness/playbooks/<app>.yaml` gives, per objective, the next action to send in every phase, the guided-research questions and per-slot guides for the builder (`agentos/harness/playbook.py`). The lead sees `DEMO DIRECTIONS` with the exact action; if it does not send it within 2 steps, the harness sends it (`action.proposed` with `agent_id: harness`, `forced: playbook`). The FactorySim playbook (M2, M5) shows every feature in order: 4 scoped researchers over the RAG docs, the spec, a builder subagent writing a first version that only diverts (the SOP's "common mistake"), SOP staging tests that catch it, a debugger subagent, the repaired version from the full SOP, registration, the live call, a metrics self-check and the report. Its contents come from the public docs only. Slot guides are literal code: the plumbing slots (helpers, auth, requests) always get the playbook's code, a slot that fails its checks gets it too, and `tool_body` stays the model's own unless its own repair already failed on staging once. When the lead sends the directed action with other content (its own spec or brief), the playbook's version is sent instead (`forced: playbook_exact`); the final report stays the lead's. Every substitution is an `action.proposed` event from `agent_id: harness`. First live 4B run (2026-12-06, M2, FSD-M): v0.1.0 8/10 (the two SOP tests fail), v0.1.2 10/10, live call RECOVERED, verifier 1.0 in 187 s. Turned on by `--playbook` (CLI, `experiments.record_session`, `experiments.control` for every agent the Control Centre launches, or `AgentRequest.playbook`). The run config records `playbook: <objective>`; grid runs and result recordings never use it.
+
 ---
 
 ## 11. Decision LLM (controller)
@@ -937,6 +950,27 @@ The harness ↔ Control API link runs on `agent_<sid>`: the harness receives the
 - **Replay mode:** any recorded session plays back through the same UI. This is the demo safety net (§19).
 - **Pre-warmed environments:** before the demo, launch the app and agent, so a click shows "ready" immediately.
 - **Streamlit fallback** on the same Control API, if the Next.js frontend falls behind schedule.
+
+### 17.6 FactorySim: the demo application
+The live demo runs on **FactorySim** (`factorysim/`), a deterministic electronics-plant digital twin: two lines (`LINE-A` M1→M2→M3, `LINE-B` M4→M5→M6), junctions J1–J4, crossover belts and `QC-1` (no bypass). ShopSim stays the experiment-grid app. FactorySim serves **the same contract as ShopSim** (§6), so the Env Manager, SimEnv, Sandbox Broker, harness and verifier wiring are reused unchanged. `agentos/apps.py` is the one table that differs per app: image, fake task credential, docs corpus, objectives.
+- **Server:** `factorysim serve --role --seed --version`. Public API on :8000 under `/v1/factory/*`: `X-API-Key`, error envelope, cursor-paginated `/batches`, POSTs need `Idempotency-Key`. Admin API on :9000: the SimEnv routes plus `/admin/fault` (recorded into the scenario), `/admin/scenario`, `/admin/tick` and `/admin/clock`. The clock is the demo-only realtime ticker.
+- **Determinism:** GETs never advance time. Each write advances `ticks_per_write` (1). The realtime clock is stopped during a run. The state depends only on the seed, the scenario and the requests.
+- **Objectives** (`factorysim/objectives/factorysim.yaml`): 3 answer objectives and 2 action objectives (`factorysim-recover-m2-overheat`, `factorysim-recover-m5-jam`). Each carries a public `scenario` (faults and ticks applied at launch and on every reset, via `AppRequest.scenario`). Action objectives also carry `settle_ticks`, which the control plane advances before the hidden verifier reads the after-snapshot.
+- **Hidden verifier** (`hidden/factorysim/objectives.py`, deterministic, LLM-free). A recovery passes only if:
+  - the failed machine stays offline and is not repaired;
+  - there are 0 capacity violations;
+  - the plant stays within the power budget;
+  - QC is at least 95 % with no bypass;
+  - throughput is at least max(8, 0.7 × baseline);
+  - at most 1 batch is blocked.
+
+  Hidden reference tools prove each objective is solvable through the Tool Factory (`tests/factorysim/test_env_docker.py`).
+- **Agent view:** the 16-page docs corpus in `factorysim/docs/` (RAG) and `FactoryProbe` (GET-only `api_probe`). The harness image carries only these docs and objectives. It never carries the engine or `hidden/`.
+- **Control Centre:**
+  - The dashboard twin polls the live app's admin snapshot (control plane only).
+  - Operator faults go through the admin API and are mirrored to staging, so sandbox tests see the same faulted plant.
+  - A chat message maps to a public objective and starts a normal session (§17.1).
+  - `env.twin` events in the session log let replay animate the plant.
 
 ---
 

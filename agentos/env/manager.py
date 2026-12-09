@@ -20,7 +20,7 @@ Everything carries the label `agentos.session=<id>`; teardown removes all of it 
 
 from __future__ import annotations
 
-from typing import Literal, Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
 
@@ -35,6 +35,8 @@ class AppRequest(BaseModel):
     app: str = "shopsim"
     seed: int = 42
     version: Literal["v1", "v2"] = "v1"
+    # FactorySim: faults/ticks replayed at launch and on every reset (the objective's public `scenario`)
+    scenario: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class AgentRequest(BaseModel):
@@ -42,6 +44,12 @@ class AgentRequest(BaseModel):
 
     model: str = "builder-small"  # a key of config/models.yaml
     config: str = "FSD-S"  # N-S … FSD-L (PLAN §18.1)
+    # Where completions come from. "local": the llama.cpp servers (default, the project rule). "baseten": opt-in
+    # cloud models through the key-holding gateway container (agentos/llm/gateway.py); the harness never sees the key.
+    provider: Literal["local", "baseten"] = "local"
+    # DEMO ONLY: the harness follows the app's scripted demo directions (agentos/harness/playbook.py).
+    # None = the Control API's default (experiments.control --playbook); experiment runs leave it off.
+    playbook: bool | None = None
     budgets: dict[str, int] = Field(default_factory=dict)  # e.g. {"steps": 60, "tokens": 200000}
 
 

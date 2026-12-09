@@ -1,6 +1,6 @@
 """Grid runner (PLAN §18, TEAM I13): expand, schedule, resume, write one JSON per trial, aggregate.
 
-One GPU profile is loaded at a time, so a batch runs one size (`--size small|large`).
+One GPU profile is loaded at a time, so a batch runs one size (`--size small|medium|large`).
 """
 
 from __future__ import annotations
@@ -78,7 +78,7 @@ async def run_grid(grid: GridSpec, configs: dict[str, HarnessConfig], executor: 
         if progress:
             progress(res)
 
-    small = [t for t in todo if configs[t.config].size == "small"]
+    small = [t for t in todo if configs[t.config].size in {"small", "medium"}]  # 4 parallel slots each
     large = [t for t in todo if configs[t.config].size == "large"]
     sem = asyncio.Semaphore(grid.parallel_small)
 
@@ -102,7 +102,7 @@ def validate(grid: GridSpec, configs: dict[str, HarnessConfig], known_objectives
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m experiments.run", description=__doc__)
     ap.add_argument("--grid", required=True)
-    ap.add_argument("--size", choices=["small", "large"])
+    ap.add_argument("--size", choices=["small", "medium", "large"])
     ap.add_argument("--results", type=Path, default=Path("data/experiments"))
     ap.add_argument("--dry-run", action="store_true", help="use the FakeExecutor (no Docker, no LLM)")
     ap.add_argument("--retry-errors", action="store_true")

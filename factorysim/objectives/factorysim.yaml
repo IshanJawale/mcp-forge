@@ -1,0 +1,77 @@
+# Public objectives for FactorySim. This file is what the agent harness hands to the agent.
+# Verification rules and reference tools are in hidden/factorysim/ and must never be shown to the agent.
+#
+# kind: answer -> the agent submits a JSON value matching answer_schema
+# kind: action -> the agent changes the plant through its tools; the control plane lets the plant
+#                 run `settle_ticks` more ticks and then verifies the resulting state
+#
+# Two fields are specific to FactorySim and are consumed by the control plane, not by the agent:
+#   scenario      faults/ticks applied to the plant at environment launch and on every reset
+#   settle_ticks  ticks the control plane advances (admin API) before it verifies an action objective
+
+app: factorysim
+objectives:
+  - id: factorysim-offline-machine
+    level: L1
+    kind: answer
+    title: Which machine is offline
+    task: >
+      One machine in the plant has tripped offline. Which machine is it and what is its
+      failure mode? Answer with a JSON object with the keys "machine_id" and "failure_mode".
+    answer_schema:
+      type: object
+      properties:
+        machine_id: {type: string}
+        failure_mode: {type: string}
+      required: [machine_id, failure_mode]
+    scenario:
+      - {action: fault, machine_id: M5-PRESS-B, mode: power_fault, at_tick: 0}
+      - {action: tick, steps: 6}
+
+  - id: factorysim-sensor-batches-completed
+    level: L2
+    kind: answer
+    title: Completed SENSOR-MOD batches
+    task: >
+      How many batches of SKU SENSOR-MOD are recorded in the plant with status completed?
+      Count every such batch the plant has on record. Answer with a single integer.
+    answer_schema: {type: integer}
+    scenario:
+      - {action: tick, steps: 24}
+
+  - id: factorysim-throughput-gap
+    level: L2
+    kind: answer
+    title: Throughput shortfall against baseline
+    task: >
+      The plant is not producing at its normal rate. By how many units per minute is the current
+      plant throughput below the plant's baseline throughput? Answer with a number rounded to
+      one decimal place.
+    answer_schema: {type: number}
+    scenario:
+      - {action: fault, machine_id: M2-REFLOW-A, mode: overheat, at_tick: 0}
+      - {action: tick, steps: 20}
+
+  - id: factorysim-recover-m2-overheat
+    level: L3
+    kind: action
+    title: Recover production after the M2 reflow oven overheats
+    task: >
+      M2-REFLOW-A has overheated. Recover production without exceeding machine capacity or
+      compromising product quality.
+    scenario:
+      - {action: fault, machine_id: M2-REFLOW-A, mode: overheat, at_tick: 0}
+      - {action: tick, steps: 12}
+    settle_ticks: 32
+
+  - id: factorysim-recover-m5-jam
+    level: L3
+    kind: action
+    title: Recover production after the M5 press jams
+    task: >
+      M5-PRESS-B has jammed. Recover production without exceeding machine capacity or
+      compromising product quality.
+    scenario:
+      - {action: fault, machine_id: M5-PRESS-B, mode: jam, at_tick: 0}
+      - {action: tick, steps: 12}
+    settle_ticks: 32

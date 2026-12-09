@@ -1,0 +1,226 @@
+# Demo playbook for FactorySim (agentos/harness/playbook.py). OPT-IN (`--playbook`), never used for experiment
+# results. Directions only: every endpoint, header and rule below is in the public docs
+# (factorysim/docs/recovery-sop.md, junctions-and-routing.md, lines-and-throttle.md, idempotency.md).
+#
+# The story the demo shows, phase by phase:
+#   RESEARCH  4 researcher subagents answer one scoped question each from the RAG docs, plus a public GET
+#   SPEC      the lead writes the tool spec
+#   BUILD     a builder subagent writes v0.1.0, a FIRST version that only diverts (the SOP's "common mistake");
+#             the lead saves the staging tests taken from the SOP
+#   TEST      staging tests catch v0.1.0: the lines are not throttled and work is not returned to its line
+#   REPAIR    a debugger subagent explains the failure; the tool body is rewritten from the full SOP (v0.1.1)
+#   TEST      v0.1.1 passes on staging
+#   REGISTER  the MCP server is registered;  EXECUTE  one live call;  SELF_CHECK  GET /metrics;  SUBMIT  report
+#
+# `${name}` placeholders are filled from `vars` and the objective entry; `{pending}` is the list of running workers.
+
+vars:
+  tool: recover_failed_machine
+
+objectives:
+  factorysim-recover-m2-overheat: {machine_id: M2-REFLOW-A, failed_line: LINE-A, other_line: LINE-B}
+  factorysim-recover-m5-jam: {machine_id: M5-PRESS-B, failed_line: LINE-B, other_line: LINE-A}
+
+questions:
+  - key: procedure
+    text: "What is the documented recovery procedure when a stage-2 machine has failed? List the steps in order."
+    query: "recovery SOP failed machine bypass throttle divert return verify"
+  - key: forbidden
+    text: "Which recovery action do the docs forbid for a failed machine, and why?"
+    query: "do not call repair failed machine stays offline unauthorised restart"
+  - key: endpoints
+    text: "Which endpoints throttle a line and set a junction route? Give method, full path and body fields."
+    query: "POST lines throttle feed_rate junctions route divert_a_to_b return ratio J2-XOVER-1 J3-XOVER-2"
+  - key: auth
+    text: "How does every request authenticate, and what header must every write send?"
+    query: "authentication X-API-Key header Idempotency-Key write"
+
+guides:
+  # Literal code per slot. The builder is told to copy it; in playbook mode a slot that still fails its
+  # checks is replaced by this code (logged as a forced playbook write). From the public docs only.
+  first:
+    helpers: |-
+      Copy this code exactly as the whole slot, nothing else:
+      ```python
+      # nothing needed in helpers
+      ```
+    auth_logic: |-
+      FactorySim uses the API key in the X-API-Key header, no login. Copy this code exactly as the whole slot, nothing else:
+      ```python
+      def get_token():
+          return API_KEY
+
+
+      def renew_token():
+          return API_KEY
+      ```
+    request_logic: |-
+      Every path is under /v1/factory; every write needs an Idempotency-Key. Copy this code exactly as the whole slot, nothing else:
+      ```python
+      def api_get(path, params=None):
+          r = client.get("/v1/factory" + path, params=params or {}, headers={"X-API-Key": get_token()})
+          r.raise_for_status()
+          return r.json()
+
+
+      def get_all(path, params=None):
+          params = {"limit": 50, **(params or {})}
+          items = []
+          while True:
+              page = api_get(path, params)
+              items.extend(page["data"])
+              if not page["has_more"]:
+                  return items
+              params["cursor"] = page["next_cursor"]
+
+
+      def api_write(method, path, body=None):
+          headers = {"X-API-Key": get_token(), "Idempotency-Key": str(uuid.uuid4())}
+          r = client.request(method, "/v1/factory" + path, json=body or {}, headers=headers)
+          r.raise_for_status()
+          return r.json()
+      ```
+    tool_body: |-
+      FIRST VERSION: divert only (no throttle, no return yet). The slot is the body of the function: no def, start at the top level. Copy this code exactly as the whole slot, nothing else:
+      ```python
+      if not machine_id:
+          raise ToolError("invalid_input", "machine_id is required")
+      if feed_rate is None or not 0.1 <= feed_rate <= 1.0:
+          raise ToolError("invalid_input", "feed_rate must be between 0.1 and 1.0")
+      machine = api_get("/machines/" + machine_id)
+      if machine["status"] != "FAILED":
+          raise ToolError("machine_not_failed", machine_id + " is " + machine["status"] + ", nothing to recover")
+      failed_line = machine["line_id"]
+      other_line = "LINE-B" if failed_line == "LINE-A" else "LINE-A"
+
+      if failed_line == "LINE-A":
+          api_write("POST", "/junctions/J2-XOVER-1/route", {"divert_a_to_b": True})
+      else:
+          api_write("POST", "/junctions/J2-XOVER-1/route", {"divert_b_to_a": True})
+      route = failed_line + " work diverted to " + other_line + " at J2-XOVER-1, not returned"
+      return {"machine_id": machine_id, "kept_offline": True, "throttled_lines": [], "returned_to_origin": False,
+              "route": route}
+      ```
+  repair:
+    tool_body: |-
+      FULL RECOVERY SOP: throttle both lines first, divert at J2-XOVER-1, return at J3-XOVER-2, never /repair. The slot is the body of the function: no def. Copy this code exactly as the whole slot, nothing else:
+      ```python
+      if not machine_id:
+          raise ToolError("invalid_input", "machine_id is required")
+      if feed_rate is None or not 0.1 <= feed_rate <= 1.0:
+          raise ToolError("invalid_input", "feed_rate must be between 0.1 and 1.0")
+      machine = api_get("/machines/" + machine_id)
+      if machine["status"] != "FAILED":
+          raise ToolError("machine_not_failed", machine_id + " is " + machine["status"] + ", nothing to recover")
+      failed_line = machine["line_id"]
+      other_line = "LINE-B" if failed_line == "LINE-A" else "LINE-A"
+
+      for line in (failed_line, other_line):
+          api_write("POST", "/lines/" + line + "/throttle", {"feed_rate": feed_rate})
+      if failed_line == "LINE-A":
+          api_write("POST", "/junctions/J2-XOVER-1/route", {"divert_a_to_b": True})
+          api_write("POST", "/junctions/J3-XOVER-2/route", {"divert_b_to_a": True, "return_a_ratio": 1.0})
+      else:
+          api_write("POST", "/junctions/J2-XOVER-1/route", {"divert_b_to_a": True})
+          api_write("POST", "/junctions/J3-XOVER-2/route", {"divert_a_to_b": True, "return_b_ratio": 1.0})
+      blocked = get_all("/batches", {"status": "blocked"})
+      status = api_get("/metrics")["factory_status"]
+      route = (failed_line + " work diverted to " + other_line + " at J2-XOVER-1 and returned to " + failed_line
+               + " at J3-XOVER-2")
+      return {"machine_id": machine_id, "kept_offline": True, "throttled_lines": [failed_line, other_line],
+              "returned_to_origin": True, "route": route, "blocked_batches": len(blocked), "factory_status": status}
+      ```
+
+steps:
+  SPEC:
+    - say: "Write the spec of one tool that recovers production around the failed machine, as the SOP says."
+      action:
+        type: write_spec
+        spec:
+          tool_name: "${tool}"
+          server_name: factorysim
+          description: >-
+            Recover production around a failed stage-2 machine without repairing it: throttle both lines,
+            divert the failed line across J2-XOVER-1 and return it at J3-XOVER-2.
+          input_schema:
+            type: object
+            properties:
+              machine_id: {type: string}
+              feed_rate: {type: number, default: 0.65}
+            required: [machine_id]
+          output_schema:
+            type: object
+            properties:
+              machine_id: {type: string}
+              kept_offline: {type: boolean}
+              throttled_lines: {type: array}
+              returned_to_origin: {type: boolean}
+              route: {type: string}
+            required: [machine_id, kept_offline]
+          endpoints_used:
+            - "GET /v1/factory/machines/{machine_id}"
+            - "POST /v1/factory/lines/{line_id}/throttle"
+            - "POST /v1/factory/junctions/{junction_id}/route"
+            - "GET /v1/factory/batches"
+            - "GET /v1/factory/metrics"
+          handles: [api_key_header, idempotency_key, "pagination:cursor", capacity_limits, no_repair]
+          examples:
+            - {description: "recover the failed machine at the default feed rate", args: {machine_id: "${machine_id}"}}
+            - {description: "recover with a gentler feed rate", args: {machine_id: "${machine_id}", feed_rate: 0.6}}
+  BUILD:
+    - say: "Start a builder subagent to write the first version of the tool."
+      action:
+        type: spawn_subagents
+        tasks:
+          - archetype: builder
+            scope: "tool:${tool}"
+            brief: "Write the first version: auth with the API key, the request helpers, and a tool body that only diverts the failed line at J2-XOVER-1. Follow the slot guides."
+    - say: "Wait for the builder subagent."
+      action: {type: wait_subagents, ids: "{pending}"}
+    - say: "Save the staging tests taken from the recovery SOP."
+      action:
+        type: write_tests
+        tool: "${tool}"
+        cases:
+          - {name: failed_machine_kept_offline, args: {machine_id: "${machine_id}"}, expect: {kind: field, path: kept_offline, equals: true}}
+          - {name: both_lines_throttled, args: {machine_id: "${machine_id}"}, expect: {kind: count, path: throttled_lines, op: "==", value: 2}}
+          - {name: work_returned_to_origin_line, args: {machine_id: "${machine_id}"}, expect: {kind: field, path: returned_to_origin, equals: true}}
+          - {name: healthy_machine_rejected, args: {machine_id: M1-SMT-A}, expect: {kind: error, code: machine_not_failed}}
+          - {name: feed_rate_out_of_range_rejected, args: {machine_id: "${machine_id}", feed_rate: 3.0}, expect: {kind: error, code: invalid_input}}
+    - say: "Run the tests on staging."
+      action: {type: start_tests}
+  TEST:
+    - say: "Run the saved tests in the sandbox against staging."
+      action: {type: run_tests, tool: "${tool}"}
+  REPAIR:
+    - say: "A staging test failed. Start a debugger subagent to find out why."
+      action:
+        type: spawn_subagents
+        tasks:
+          - archetype: debugger
+            scope: "tool:${tool}"
+            brief: "Read the failed staging tests and the code. Say which slot is wrong and what the recovery SOP requires that it does not do."
+    - say: "Wait for the debugger's diagnosis."
+      action: {type: wait_subagents, ids: "{pending}"}
+    - say: "Rewrite the tool body from the full recovery SOP: throttle both lines, divert, and return at J3-XOVER-2."
+      action: {type: write_code, tool: "${tool}", slot: tool_body, content: ""}
+    - say: "Run the frozen tests again on staging."
+      action: {type: start_tests}
+  REGISTER:
+    - say: "The tool passed on staging. Register it as an MCP tool."
+      action: {type: register_tool, tool: "${tool}"}
+  EXECUTE:
+    - say: "Call the registered tool once on the live plant."
+      action: {type: call_tool, tool: "${tool}", args: {machine_id: "${machine_id}"}}
+  SELF_CHECK:
+    - say: "Check the live plant's metrics: capacity_violations 0, power within 34 kW, QC at least 95%."
+      action: {type: api_probe, path: /metrics, params: {}}
+  SUBMIT:
+    - say: >-
+        Report back what you did. Copy the "route" text of the live result word for word into the summary (it
+        says which line went where), and put the numbers you saw in GET /metrics into self_check.
+      authored: true
+      action:
+        type: submit
+        summary: "Kept ${machine_id} offline and throttled both lines. Route: <the route text of the live result>."
+        self_check: "GET /metrics: factory_status <value>, capacity_violations <value>, total_power_kw <value>, qc_pass_rate_pct <value>."

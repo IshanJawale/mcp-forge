@@ -21,6 +21,16 @@ models:
     temperature: 0
     seed: 42
     max_tokens: 1024
+  builder-medium:
+    # The primary model (PLAN §18.4c): Qwen3.5-4B Q3_K_M, GPU profile "medium" (config/gpu-medium.env).
+    model: llm-builder
+    base_url: http://127.0.0.1:8080/v1
+    checkpoint: ollama-qwen3.5-4b-q3_k_m.gguf  # Ishan's Ollama quantization (qwen3.5-4b-q:q3_k_m)
+    quantization: Q3_K_M
+    sha256: bf5438d3832635b1c3ffe6b724f458cea0b3628e3c5980183b82a4fc0a544f2c
+    temperature: 0
+    seed: 42
+    max_tokens: 1024
   decider:
     model: llm-decider
     base_url: http://127.0.0.1:8081/v1

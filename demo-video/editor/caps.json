@@ -1,0 +1,15 @@
+{
+ "c_problem": ["Step 1 · The problem", "M2 overheated. Line A stopped.", "Boxes pile up in front of the broken oven", "red"],
+ "c_ask": ["Step 2 · The ask", "“Recover production without repairing the machine”", "No tool for this exists. <b>It has to build one.</b>", "amber"],
+ "c_research": ["Step 3 · Read the docs", "Four helpers read the manuals at once", "It has never seen this factory before", "cyan"],
+ "c_design": ["Step 4 · Design", "It designs a brand-new tool", "<b>recover_failed_machine</b>: slow both lines, reroute around M2", "amber"],
+ "c_build": ["Step 5 · Write the code", "Written piece by piece", "Every piece is checked before it is kept", "amber"],
+ "c_test1": ["Step 6 · Test", "Tested on a safe copy of the factory", "Never on the real one", "amber"],
+ "c_fix1": ["Step 7 · Fix", "It rewrites only the broken part", "Demo run: the harness points the way, <b>the model writes the code</b>", "amber"],
+ "c_test2": ["Step 6 · Test again", "Still failing: a different bug", "", "red"],
+ "c_fix2": ["Step 7 · Fix again", "Second repair", "", "amber"],
+ "c_test3": ["Step 6 · Test again", "All 10 tests pass", "The tests stayed locked during the repairs", "green"],
+ "c_live": ["Step 8 · Run live", "One call on the real factory", "Slow both lines, send the work around M2", "green"],
+ "c_verify": ["Step 9 · Verified", "A hidden checker confirms it", "The AI never sees this check", "green"],
+ "c_close": ["The result", "Production is moving again", "M2 stays off. Boxes detour across the crossover belts.", "green"]
+}

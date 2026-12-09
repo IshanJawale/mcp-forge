@@ -10,6 +10,9 @@ READ THE FAILURES FIRST. Each line says what was expected and what the tool retu
 - an error code (401, 429, 503, invalid_*, bad_result): auth renewal, rate-limit wait, retry,
   or the result is not the dict the output_schema describes
 - the second call changes data (idempotency): the tool does not skip what is already done
+- internal_error NameError: a name used but never assigned (e.g. `r` where the code assigned `resp`)
+- internal_error TypeError on an input like {}: a missing or None input is not checked first
+- 404 not_found on a write: the endpoint is not in NOTES (invented); use the documented one
 Then find the line in CODE that causes it, and name the slot that holds that line.
 
 RULES:

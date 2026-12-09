@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 from enum import StrEnum
 from functools import lru_cache, reduce
 from operator import or_
@@ -80,7 +82,9 @@ class WriteCode(_Strict):
     type: Literal["write_code"]
     tool: str
     slot: SlotName
-    content: str
+    # Empty: the harness asks the model for this slot as plain code in a follow-up call (TEAM I10: small models
+    # write far more parseable code outside a JSON string). Non-empty content is written as given.
+    content: str = ""
 
 
 class WriteTests(_Strict):
@@ -128,6 +132,14 @@ class ResearcherTask(SubagentTask):
 
 class SpawnResearchers(SpawnSubagents):
     tasks: list[ResearcherTask] = Field(min_length=1, max_length=3)
+
+
+class BuildWorkerTask(SubagentTask):
+    archetype: Literal["builder", "test_writer"]
+
+
+class SpawnBuildWorkers(SpawnSubagents):
+    tasks: list[BuildWorkerTask] = Field(min_length=1, max_length=2)
 
 
 class DebuggerTask(SubagentTask):
@@ -210,6 +222,8 @@ _WRITE_LEAD_MODELS = {
 _WRITE_RESEARCH_MODELS = {
     **_WRITE_LEAD_MODELS,
     Phase.RESEARCH: (*_WRITE_LEAD_MODELS[Phase.RESEARCH], SpawnResearchers, WaitSubagents),
+    Phase.BUILD: (*_WRITE_LEAD_MODELS[Phase.BUILD], SpawnBuildWorkers, WaitSubagents),
+    Phase.REPAIR: (*_WRITE_LEAD_MODELS[Phase.REPAIR], SpawnDebugger, WaitSubagents),
 }
 
 
@@ -242,5 +256,27 @@ def write_action_schema(phase: Phase, *, allow_give_up: bool = False, research_s
     return _action_adapter(phase, allow_give_up, "write_research" if research_subagents else "write_lead").json_schema()
 
 
-def parse_write_action(raw: str, phase: Phase, *, allow_give_up: bool = False, research_subagents: bool = False) -> Action:
-    return _action_adapter(phase, allow_give_up, "write_research" if research_subagents else "write_lead").validate_json(raw)
+_FENCE = re.compile(r"^\s*```[a-zA-Z0-9_+-]*\s*\n(.*?)\n\s*```\s*$", re.S)
+
+
+def normalize_raw_json(raw: str) -> str:
+    """Forgive two small-model slips: a reply wrapped in a code fence, and a write_spec whose spec fields sit
+    at the top level instead of under "spec". Anything else is returned unchanged for the validator."""
+    text = raw.strip()
+    match = _FENCE.match(text)
+    if match:
+        text = match.group(1).strip()
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return text
+    if isinstance(data, dict) and data.get("type") == "write_spec" and "spec" not in data and "tool_name" in data:
+        return json.dumps({"type": "write_spec", "spec": {k: v for k, v in data.items() if k != "type"}})
+    return text
+
+
+def parse_write_action(
+    raw: str, phase: Phase, *, allow_give_up: bool = False, research_subagents: bool = False,
+) -> Action | SpawnDebugger:
+    adapter = _action_adapter(phase, allow_give_up, "write_research" if research_subagents else "write_lead")
+    return adapter.validate_json(normalize_raw_json(raw))

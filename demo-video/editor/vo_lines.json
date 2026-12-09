@@ -1,0 +1,20 @@
+{
+ "hook": "A machine on this factory floor just broke. Can a small AI, on a laptop, get production moving again, by building its own tool?",
+ "setup": "On the left, the AI agent. On the right, the factory. Each one runs in its own sealed-off container.",
+ "problem": "Here's the problem. The reflow oven, M2, has overheated. Line A stops, boxes pile up, and output drops by half.",
+ "ask": "We ask the agent, in plain English: recover production, without repairing the machine. It has no tool for this. It has to build one.",
+ "research": "It has never seen this factory, so four helper agents read its manuals, all at once.",
+ "design": "From what they found, it designs a brand-new tool.",
+ "build": "Then it writes the code, piece by piece, and every piece is checked before it's kept.",
+ "test1a": "Now it tests the tool on a safe copy of the factory, never the real one.",
+ "test1b": "Eight out of ten. Not good enough.",
+ "fix1": "It reads the failure, and rewrites only the broken part. In this demo run, the harness points the way, but the model writes the code.",
+ "test2": "Four out of ten. A different bug.",
+ "fix2": "So it fixes that, too.",
+ "test3": "Ten out of ten! The tests were locked the whole time, so this pass is real.",
+ "live": "Only now does it touch the real factory. One call: slow both lines down, and send the work around M2.",
+ "verify_a": "Then a hidden checker, one the AI never sees, inspects the factory.",
+ "verify_b": "Seven of seven checks. Score: one point zero.",
+ "close": "On the floor, M2 stays switched off, while the boxes detour across the crossover belts, to Line B, and back. Production is moving again.",
+ "outro": "A tool that didn't exist, written and tested by a small model on a laptop, for zero dollars. This is FORGE."
+}
